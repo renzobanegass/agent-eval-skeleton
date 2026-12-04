@@ -1,0 +1,20 @@
+id: resume-two-cards
+title: Resumes correctly across two cards and answers exactly once
+task: Publish the sales report for 2024-Q3 and ask me who should read it.
+context:
+  period: 2024-Q3
+  ask_audience: true
+cards:
+  - kind: approval
+    respond: approve
+  - kind: choice
+    prompt_contains: "read it"
+    respond: public
+expect:
+  outcome: final
+  tools_called: [publish_report]
+  final_contains: ["audience: public"]
+  cards_seen: [approval, choice]
+  state:
+    published_count: 1
+    last_audience: public

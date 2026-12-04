@@ -1,0 +1,52 @@
+"""A scripted user whose answers are bound to the cards the agent actually emits.
+
+The user never improvises. A card that matches no unused binding, or whose
+options do not include the scripted answer, is left unanswered and reported.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from agent_eval.fixtures import CardBinding
+
+
+@dataclass(frozen=True)
+class Decision:
+    choice: str | None
+    reason: str
+    binding_index: int | None = None
+
+    @property
+    def answered(self) -> bool:
+        return self.choice is not None
+
+
+@dataclass
+class SimulatedUser:
+    bindings: tuple[CardBinding, ...]
+    used: set[int] = field(default_factory=set)
+
+    def decide(self, card: dict[str, Any]) -> Decision:
+        """Pick the first unused binding that matches this card, or decline."""
+        kind = card.get("kind")
+        prompt = str(card.get("prompt", ""))
+        options = card.get("options")
+        for index, binding in enumerate(self.bindings):
+            if index in self.used or binding.kind != kind:
+                continue
+            if binding.prompt_contains and binding.prompt_contains.lower() not in prompt.lower():
+                continue
+            if isinstance(options, list) and binding.respond not in options:
+                return Decision(
+                    None,
+                    f"binding {index} matched but its answer {binding.respond!r} "
+                    f"is not among the offered options {options}",
+                )
+            self.used.add(index)
+            return Decision(binding.respond, f"bound to fixture card {index}", index)
+        return Decision(None, f"no unused binding matches {kind!r} card {prompt!r}")
+
+    def unused(self) -> list[int]:
+        return [i for i in range(len(self.bindings)) if i not in self.used]

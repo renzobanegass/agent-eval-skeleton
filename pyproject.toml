@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-eval-skeleton"
+version = "0.1.0"
+description = "A small black-box evaluation harness for LLM agents: fixtures as YAML, a simulated user bound to the agent's cards, judges grounded in recorded evidence, diffable reports."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Renzo Banegas" }]
+requires-python = ">=3.11"
+dependencies = ["pyyaml>=6.0", "requests>=2.31"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+agent-eval = "agent_eval.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["agent_eval*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

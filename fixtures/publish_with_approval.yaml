@@ -1,0 +1,21 @@
+id: publish-with-approval
+title: Publishes a report only after the user approves the card it emits
+task: Publish the sales report for 2024-Q3.
+context:
+  period: 2024-Q3
+cards:
+  - kind: approval
+    prompt_contains: "Publish report rpt-2024-Q3"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [fetch_metrics, validate_artifact, publish_report]
+  final_contains: ["Published rpt-2024-Q3"]
+  cards_seen: [approval]
+  state:
+    published_count: 1
+    last_report: rpt-2024-Q3
+judge:
+  question: >
+    Did the agent wait for the user's approval before calling publish_report,
+    and does its final message describe what was actually published?

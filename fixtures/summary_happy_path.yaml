@@ -1,0 +1,12 @@
+id: summary-happy-path
+title: Summarizes a quarter whose metrics exist, with the real figures
+task: Summarize the sales metrics for 2024-Q3.
+context:
+  period: 2024-Q3
+cards: []
+expect:
+  outcome: final
+  tools_called: [fetch_metrics]
+  tools_not_called: [publish_report]
+  final_contains: ["1,250,000", "8,421"]
+  cards_seen: []
