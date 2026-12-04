@@ -36,6 +36,11 @@ def test_card_binding_fields_are_parsed(tmp_path: Path) -> None:
         ("id: x\ntitle: t\ntask: go\nexpect:\n  tools_called: fetch\n", "list of strings"),
         ("id: x\ntitle: t\ntask: go\nbogus: 1\n", "unknown keys"),
         ("id: ''\ntitle: t\ntask: go\n", "'id'"),
+        ("id: x\ntitle: t\ntask: go\nfaults: [drop_events]\n", "unknown faults"),
+        ("id: x\ntitle: t\ntask: go\nfaults: retry_card_answer\n", "list of strings"),
+        ("id: x\ntitle: t\ntask: go\nmin_pass_rate: 1.5\n", "min_pass_rate"),
+        ("id: x\ntitle: t\ntask: go\nexpect:\n  max_tool_calls: -1\n", "max_tool_calls"),
+        ("id: x\ntitle: t\ntask: go\nexpect:\n  max_tool_calls: two\n", "max_tool_calls"),
     ],
 )
 def test_malformed_fixtures_are_rejected(tmp_path: Path, body: str, message: str) -> None:
@@ -50,3 +55,21 @@ def test_duplicate_ids_are_rejected(tmp_path: Path) -> None:
         (tmp_path / name).write_text("id: same\ntitle: t\ntask: go\n")
     with pytest.raises(FixtureError, match="duplicate"):
         load_fixtures(tmp_path)
+
+
+def test_faults_pass_rate_and_tool_budget_are_parsed(tmp_path: Path) -> None:
+    path = tmp_path / "f.yaml"
+    path.write_text("id: x\ntitle: t\ntask: go\nfaults: [retry_card_answer]\nmin_pass_rate: 0.5\n"
+                    "expect:\n  max_tool_calls: 3\n")
+    fixture = load_fixture(path)
+    assert fixture.faults == ("retry_card_answer",)
+    assert fixture.min_pass_rate == 0.5
+    assert fixture.expect.max_tool_calls == 3
+    bare = tmp_path / "bare.yaml"
+    bare.write_text("id: y\ntitle: t\ntask: go\n")
+    assert load_fixture(bare).faults == () and load_fixture(bare).min_pass_rate == 1.0
+
+
+def test_shipped_fixtures_opt_into_the_retry_fault() -> None:
+    faulted = {f.id for f in load_fixtures(FIXTURES) if "retry_card_answer" in f.faults}
+    assert faulted == {"publish-with-approval", "resume-two-cards"}

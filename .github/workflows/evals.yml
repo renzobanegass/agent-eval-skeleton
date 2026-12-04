@@ -21,7 +21,9 @@ jobs:
           python -m examples.toy_agent --port 8765 &
           sleep 1
       - name: Run the suite with the rubric judge (no secrets needed)
-        run: python -m agent_eval run --agent-url http://127.0.0.1:8765 --fixtures fixtures/ --report out/
+        run: python -m agent_eval run --agent-url http://127.0.0.1:8765 --fixtures fixtures/ --report out/healthy
+      - name: Gate on the committed baseline
+        run: python -m agent_eval compare baseline/report.json out/healthy/report.json
       - name: Prove the suite catches a regression
         run: |
           TOY_AGENT_BUG=unavailable_as_empty python -m examples.toy_agent --port 8766 &

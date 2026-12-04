@@ -24,6 +24,8 @@ class Transcript:
     run_id: str | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
     answers: list[dict[str, Any]] = field(default_factory=list)
+    retries: list[dict[str, Any]] = field(default_factory=list)   # injected duplicate card answers
+    replay: list[dict[str, Any]] | None = None                    # events re-fetched from after=0
     findings: list[Finding] = field(default_factory=list)
     status: str | None = None
     state: dict[str, Any] = field(default_factory=dict)
@@ -54,6 +56,7 @@ class Transcript:
             "task": self.task,
             "events": self.events,
             "simulated_user_answers": self.answers,
+            "injected_retries": self.retries,
             "final_status": self.status,
             "final_state": self.state,
             "findings": [asdict(f) for f in self.findings],

@@ -15,7 +15,7 @@ from typing import Any, Callable, Protocol
 import requests
 
 from agent_eval.fixtures import Fixture
-from agent_eval.transcript import Transcript
+from agent_eval.transcript import TERMINAL_EVENT_TYPES, Transcript
 
 
 @dataclass(frozen=True)
@@ -54,11 +54,19 @@ class RubricJudge:
                             f"{len(terminals)} terminal event(s): {kinds}"))
         errors = transcript.events_of("error")
         checks.append(Check("no_error_events", not errors, f"{len(errors)} error event(s)"))
+        if transcript.replay is not None:
+            checks.append(Check("replay_stable", transcript.replay == transcript.events,
+                                _replay_detail(transcript.events, transcript.replay)))
+        if transcript.retries:
+            checks.append(_retry_check(transcript))
         if expect.outcome:
             observed = kinds[0] if kinds else "none"
             checks.append(Check("outcome", observed == expect.outcome,
                                 f"expected {expect.outcome}, observed {observed}"))
         called = transcript.tool_names()
+        if expect.max_tool_calls is not None:
+            checks.append(Check("max_tool_calls", len(called) <= expect.max_tool_calls,
+                                f"{len(called)} tool call(s), at most {expect.max_tool_calls} allowed"))
         for name in expect.tools_called:
             checks.append(Check(f"tool_called:{name}", name in called, f"calls: {called}"))
         for name in expect.tools_not_called:
@@ -78,6 +86,40 @@ class RubricJudge:
             got = transcript.state.get(key)
             checks.append(Check(f"state:{key}", got == wanted, f"expected {wanted!r}, got {got!r}"))
         return Verdict(self.name, all(c.passed for c in checks), checks)
+
+
+def _brief(event: dict[str, Any], limit: int = 160) -> str:
+    text = json.dumps(event, sort_keys=True)
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def _replay_detail(observed: list[dict[str, Any]], replay: list[dict[str, Any]]) -> str:
+    """Explain the first point where a from-zero re-fetch differs from what was observed live."""
+    for index, (live, again) in enumerate(zip(observed, replay)):
+        if live != again:
+            return (f"event {index + 1} differs: observed {_brief(live)} but the replay from "
+                    f"after=0 returned {_brief(again)}")
+    if len(observed) != len(replay):
+        return (f"observed {len(observed)} event(s) incrementally but the replay from after=0 "
+                f"returned {len(replay)}")
+    return f"{len(observed)} event(s) replay identically from after=0"
+
+
+def _retry_check(transcript: Transcript) -> Check:
+    """A re-sent card answer must be rejected and must not produce events."""
+    problems: list[str] = []
+    for retry in transcript.retries:
+        seqs = set(retry.get("extra_event_seqs", []))
+        stray = [e for e in transcript.events if e.get("seq") in seqs
+                 and e.get("type") not in TERMINAL_EVENT_TYPES]
+        if not retry.get("rejected"):
+            problems.append(f"retry of card {retry['card_id']} was {retry['reaction']}")
+        if stray:
+            problems.append(f"retry of card {retry['card_id']} produced {len(stray)} extra "
+                            f"non-terminal event(s): {[e.get('type') for e in stray]}")
+    detail = "; ".join(problems) or (
+        f"{len(transcript.retries)} duplicate answer(s) rejected with no new events")
+    return Check("retry_idempotent", not problems, detail)
 
 
 DEFAULT_MODEL = "claude-sonnet-5-5"

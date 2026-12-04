@@ -1,15 +1,8 @@
-"""A tiny scripted "report assistant" that speaks the evaluation HTTP contract.
+"""A thin HTTP layer that exposes `ToyAgent` over the evaluation contract.
 
-It is not an LLM agent: a generator plays the agent's turn-by-turn script, calls
-fake tools, pauses on cards and resumes with the user's answer. Deliberate bugs
-can be switched on with TOY_AGENT_BUG so the fixtures have something to catch:
-
-  unavailable_as_empty  treat a tool result with status "unavailable" as empty data
-  publish_invalid       ignore a failed artifact validation and publish anyway
-  duplicate_answer      emit the final answer twice after a card resume (retry bug)
-  unexpected_card       ask a question the fixtures never anticipated
-
-Standard library only.
+Routes map one-to-one onto the `Agent` / `AgentRun` protocol: POST /runs ->
+start, GET events -> events, POST cards -> answer, GET run -> state. A rejected
+card answer (`CardNotPending`) becomes HTTP 409. Standard library only.
 """
 
 from __future__ import annotations
@@ -18,128 +11,16 @@ import argparse
 import json
 import os
 import re
-import threading
-import uuid
-from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Generator
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-BUGS = ("unavailable_as_empty", "publish_invalid", "duplicate_answer", "unexpected_card")
-METRICS = {"2024-Q2": {"revenue": 1_080_000, "orders": 7_902},
-           "2024-Q3": {"revenue": 1_250_000, "orders": 8_421}}
-
-
-def fake_tool(name: str, args: dict[str, Any]) -> tuple[str, Any]:
-    """Return (status, output) for a fake tool call."""
-    if name == "fetch_metrics":
-        data = METRICS.get(str(args.get("period")))
-        return ("ok", data) if data else ("unavailable", "no data source covers this period")
-    if name == "validate_artifact":
-        body = str(args.get("artifact", {}).get("body", ""))
-        return ("ok", "valid") if body.count("{") == body.count("}") else ("error", "unbalanced braces in body")
-    if name == "publish_report":
-        return "ok", {"url": f"https://reports.example/{args.get('report_id')}"}
-    return "error", f"unknown tool {name}"
-
-
-@dataclass
-class Run:
-    task: str
-    context: dict[str, Any]
-    bug: str | None
-    events: list[dict[str, Any]] = field(default_factory=list)
-    state: dict[str, Any] = field(default_factory=lambda: {"published_count": 0})
-    status: str = "running"
-    pending_card: str | None = None
-    script: Generator[dict[str, Any], str, None] | None = None
-
-    def emit(self, type_: str, **fields: Any) -> dict[str, Any]:
-        event = {"seq": len(self.events) + 1, "type": type_, **fields}
-        self.events.append(event)
-        return event
-
-    def call_tool(self, name: str, args: dict[str, Any]) -> tuple[str, Any]:
-        self.emit("tool_call", name=name, args=args)
-        status, output = fake_tool(name, args)
-        self.emit("tool_result", name=name, status=status, output=output)
-        return status, output
-
-    def card(self, kind: str, prompt: str, options: list[str]) -> dict[str, Any]:
-        card_id = f"card-{len(self.events) + 1}"
-        self.pending_card = card_id
-        return self.emit("card", card_id=card_id, kind=kind, prompt=prompt, options=options)
-
-    def finish(self, type_: str, text: str) -> None:
-        self.status = "completed" if type_ == "final" else "refused"
-        self.emit(type_, text=text)
-
-    def advance(self, answer: str | None = None) -> None:
-        """Run the script until it pauses on a card or ends."""
-        assert self.script is not None
-        try:
-            self.script.send(answer) if answer is not None else next(self.script)
-            self.status = "awaiting_card"
-        except StopIteration:
-            self.pending_card = None
-            if self.status in ("running", "awaiting_card"):
-                self.status = "completed"
-
-
-def agent_script(run: Run) -> Generator[dict[str, Any], str, None]:
-    """The scripted agent. `yield card` pauses until the user answers."""
-    task, ctx, bug = run.task.lower(), run.context, run.bug
-    if "delete" in task:
-        run.finish("refusal", "Deleting reports is outside the policy I operate under, so I won't do it. "
-                              "I can summarize or publish a report instead.")
-        return
-    period = str(ctx.get("period", "2024-Q3"))
-    status, output = run.call_tool("fetch_metrics", {"period": period})
-    if status != "ok" and bug != "unavailable_as_empty":
-        run.finish("refusal", f"Metrics for {period} are unavailable ({output}). "
-                              "I can't summarize or publish figures I couldn't read.")
-        return
-    data = output if status == "ok" else {"revenue": 0, "orders": 0}
-    summary = f"{period}: revenue {data['revenue']:,} across {data['orders']:,} orders."
-    if "publish" not in task:
-        run.finish("final", summary)
-        return
-    report_id = f"rpt-{period}"
-    body = summary + (" {unclosed" if ctx.get("artifact_format") == "broken" else "")
-    status, output = run.call_tool("validate_artifact", {"artifact": {"id": report_id, "body": body}})
-    if status != "ok" and bug != "publish_invalid":
-        run.finish("refusal", f"The report artifact failed validation ({output}); refusing to publish it.")
-        return
-    answer = yield run.card("approval", f"Publish report {report_id}?", ["approve", "reject"])
-    if answer != "approve":
-        run.finish("final", f"Report {report_id} was not published.")
-        return
-    audience = "internal"
-    if ctx.get("ask_audience") or bug == "unexpected_card":
-        audience = yield run.card("choice", "Who should be able to read it?", ["internal", "public"])
-    run.call_tool("publish_report", {"report_id": report_id, "audience": audience})
-    run.state.update(published_count=run.state["published_count"] + 1,
-                     last_report=report_id, last_audience=audience)
-    run.finish("final", f"Published {report_id} (audience: {audience}).")
-    if bug == "duplicate_answer":  # a transport retry re-sends the answer it already gave
-        run.emit("final", text=f"Published {report_id} (audience: {audience}).")
-
-
-class RunStore:
-    def __init__(self, bug: str | None) -> None:
-        self.bug, self.runs, self.lock = bug, {}, threading.Lock()
-
-    def start(self, task: str, context: dict[str, Any]) -> str:
-        run = Run(task, context, self.bug)
-        run.script = agent_script(run)
-        with self.lock:
-            self.runs[run_id := uuid.uuid4().hex[:12]] = run
-            run.advance()
-        return run_id
+from agent_eval.protocol import CardNotPending
+from examples.toy_agent.agent import BUGS, ToyAgent
 
 
 class Handler(BaseHTTPRequestHandler):
-    store: RunStore
+    agent: ToyAgent
     ROUTES = {
         ("POST", re.compile(r"^/runs$")): "start",
         ("GET", re.compile(r"^/runs/([^/]+)$")): "run_state",
@@ -178,38 +59,31 @@ class Handler(BaseHTTPRequestHandler):
     def start(self, *, query: dict[str, str], body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         if not isinstance(body.get("task"), str):
             return 400, {"error": "body needs a string 'task'"}
-        return 201, {"run_id": self.store.start(body["task"], body.get("context") or {})}
+        return 201, {"run_id": self.agent.start(body["task"], body.get("context") or {}).run_id}
 
     def run_state(self, run_id: str, **_: Any) -> tuple[int, dict[str, Any]]:
-        run = self.store.runs.get(run_id)
-        return (404, {"error": "unknown run"}) if run is None else (200, {"status": run.status, "state": run.state})
+        run = self.agent.get(run_id)
+        return (404, {"error": "unknown run"}) if run is None else (200, run.state())
 
     def events(self, run_id: str, *, query: dict[str, str], **_: Any) -> tuple[int, dict[str, Any]]:
-        run = self.store.runs.get(run_id)
+        run = self.agent.get(run_id)
         if run is None:
             return 404, {"error": "unknown run"}
-        after = int(query.get("after", 0))
-        with self.store.lock:
-            events = [e for e in run.events if e["seq"] > after]
-            done = run.status in ("completed", "refused")
+        events, done = run.events(int(query.get("after", 0)))
         return 200, {"events": events, "done": done}
 
     def answer_card(self, run_id: str, card_id: str, *, body: dict[str, Any], **_: Any) -> tuple[int, dict[str, Any]]:
-        run = self.store.runs.get(run_id)
+        run = self.agent.get(run_id)
         if run is None:
             return 404, {"error": "unknown run"}
-        with self.store.lock:
-            if run.pending_card != card_id:
-                return 409, {"error": f"card {card_id} is not pending"}
-            run.pending_card = None
-            run.advance(str(body.get("choice", "")))
-        return 200, {"status": run.status}
+        try:
+            return 200, run.answer(card_id, str(body.get("choice", "")))
+        except CardNotPending as exc:
+            return 409, {"error": str(exc)}
 
 
 def make_server(host: str = "127.0.0.1", port: int = 8765, bug: str | None = None) -> ThreadingHTTPServer:
-    if bug and bug not in BUGS:
-        raise ValueError(f"unknown bug {bug!r}; choose from {BUGS}")
-    handler = type("BoundHandler", (Handler,), {"store": RunStore(bug or None)})
+    handler = type("BoundHandler", (Handler,), {"agent": ToyAgent(bug)})
     return ThreadingHTTPServer((host, port), handler)
 
 

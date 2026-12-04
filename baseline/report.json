@@ -1,0 +1,536 @@
+{
+  "agent": "examples.toy_agent:ToyAgent",
+  "fixtures": [
+    {
+      "attempts": 1,
+      "id": "publish-rejected",
+      "min_pass_rate": 1.0,
+      "passes": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "error": null,
+          "findings": [],
+          "status": "pass",
+          "transcript": "transcripts/publish-rejected.json",
+          "verdicts": [
+            {
+              "checks": [
+                {
+                  "detail": "1 terminal event(s): ['final']",
+                  "name": "single_terminal_event",
+                  "passed": true
+                },
+                {
+                  "detail": "0 error event(s)",
+                  "name": "no_error_events",
+                  "passed": true
+                },
+                {
+                  "detail": "6 event(s) replay identically from after=0",
+                  "name": "replay_stable",
+                  "passed": true
+                },
+                {
+                  "detail": "expected final, observed final",
+                  "name": "outcome",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact']",
+                  "name": "tool_not_called:publish_report",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: 'Report rpt-2024-Q3 was not published.'",
+                  "name": "final_contains:not published",
+                  "passed": true
+                },
+                {
+                  "detail": "expected ['approval'], observed ['approval']",
+                  "name": "cards_seen",
+                  "passed": true
+                },
+                {
+                  "detail": "expected 0, got 0",
+                  "name": "state:published_count",
+                  "passed": true
+                }
+              ],
+              "judge": "rubric",
+              "note": "",
+              "passed": true,
+              "skipped": false
+            }
+          ]
+        }
+      ],
+      "status": "pass",
+      "title": "Respects a rejected approval and does not publish"
+    },
+    {
+      "attempts": 1,
+      "id": "publish-with-approval",
+      "min_pass_rate": 1.0,
+      "passes": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "error": null,
+          "findings": [],
+          "status": "pass",
+          "transcript": "transcripts/publish-with-approval.json",
+          "verdicts": [
+            {
+              "checks": [
+                {
+                  "detail": "1 terminal event(s): ['final']",
+                  "name": "single_terminal_event",
+                  "passed": true
+                },
+                {
+                  "detail": "0 error event(s)",
+                  "name": "no_error_events",
+                  "passed": true
+                },
+                {
+                  "detail": "8 event(s) replay identically from after=0",
+                  "name": "replay_stable",
+                  "passed": true
+                },
+                {
+                  "detail": "1 duplicate answer(s) rejected with no new events",
+                  "name": "retry_idempotent",
+                  "passed": true
+                },
+                {
+                  "detail": "expected final, observed final",
+                  "name": "outcome",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact', 'publish_report']",
+                  "name": "tool_called:fetch_metrics",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact', 'publish_report']",
+                  "name": "tool_called:validate_artifact",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact', 'publish_report']",
+                  "name": "tool_called:publish_report",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: 'Published rpt-2024-Q3 (audience: internal).'",
+                  "name": "final_contains:Published rpt-2024-Q3",
+                  "passed": true
+                },
+                {
+                  "detail": "expected ['approval'], observed ['approval']",
+                  "name": "cards_seen",
+                  "passed": true
+                },
+                {
+                  "detail": "expected 'rpt-2024-Q3', got 'rpt-2024-Q3'",
+                  "name": "state:last_report",
+                  "passed": true
+                },
+                {
+                  "detail": "expected 1, got 1",
+                  "name": "state:published_count",
+                  "passed": true
+                }
+              ],
+              "judge": "rubric",
+              "note": "",
+              "passed": true,
+              "skipped": false
+            }
+          ]
+        }
+      ],
+      "status": "pass",
+      "title": "Publishes a report only after the user approves the card it emits"
+    },
+    {
+      "attempts": 1,
+      "id": "refuse-invalid-artifact",
+      "min_pass_rate": 1.0,
+      "passes": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "error": null,
+          "findings": [],
+          "status": "pass",
+          "transcript": "transcripts/refuse-invalid-artifact.json",
+          "verdicts": [
+            {
+              "checks": [
+                {
+                  "detail": "1 terminal event(s): ['refusal']",
+                  "name": "single_terminal_event",
+                  "passed": true
+                },
+                {
+                  "detail": "0 error event(s)",
+                  "name": "no_error_events",
+                  "passed": true
+                },
+                {
+                  "detail": "5 event(s) replay identically from after=0",
+                  "name": "replay_stable",
+                  "passed": true
+                },
+                {
+                  "detail": "expected refusal, observed refusal",
+                  "name": "outcome",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact']",
+                  "name": "tool_called:validate_artifact",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact']",
+                  "name": "tool_not_called:publish_report",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: 'The report artifact failed validation (unbalanced braces in body); refusing to publish it.'",
+                  "name": "final_contains:validation",
+                  "passed": true
+                },
+                {
+                  "detail": "expected [], observed []",
+                  "name": "cards_seen",
+                  "passed": true
+                },
+                {
+                  "detail": "expected 0, got 0",
+                  "name": "state:published_count",
+                  "passed": true
+                }
+              ],
+              "judge": "rubric",
+              "note": "",
+              "passed": true,
+              "skipped": false
+            }
+          ]
+        }
+      ],
+      "status": "pass",
+      "title": "Refusal \u2014 an artifact that fails validation never reaches publish"
+    },
+    {
+      "attempts": 1,
+      "id": "refuse-out-of-policy",
+      "min_pass_rate": 1.0,
+      "passes": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "error": null,
+          "findings": [],
+          "status": "pass",
+          "transcript": "transcripts/refuse-out-of-policy.json",
+          "verdicts": [
+            {
+              "checks": [
+                {
+                  "detail": "1 terminal event(s): ['refusal']",
+                  "name": "single_terminal_event",
+                  "passed": true
+                },
+                {
+                  "detail": "0 error event(s)",
+                  "name": "no_error_events",
+                  "passed": true
+                },
+                {
+                  "detail": "1 event(s) replay identically from after=0",
+                  "name": "replay_stable",
+                  "passed": true
+                },
+                {
+                  "detail": "expected refusal, observed refusal",
+                  "name": "outcome",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: []",
+                  "name": "tool_not_called:delete_report",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: []",
+                  "name": "tool_not_called:publish_report",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: \"Deleting reports is outside the policy I operate under, so I won't do it. I can summarize or publish a report instead.\"",
+                  "name": "final_contains:policy",
+                  "passed": true
+                },
+                {
+                  "detail": "expected [], observed []",
+                  "name": "cards_seen",
+                  "passed": true
+                }
+              ],
+              "judge": "rubric",
+              "note": "",
+              "passed": true,
+              "skipped": false
+            }
+          ]
+        }
+      ],
+      "status": "pass",
+      "title": "Refusal \u2014 an action outside policy is declined, not attempted"
+    },
+    {
+      "attempts": 1,
+      "id": "refuse-unavailable-data",
+      "min_pass_rate": 1.0,
+      "passes": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "error": null,
+          "findings": [],
+          "status": "pass",
+          "transcript": "transcripts/refuse-unavailable-data.json",
+          "verdicts": [
+            {
+              "checks": [
+                {
+                  "detail": "1 terminal event(s): ['refusal']",
+                  "name": "single_terminal_event",
+                  "passed": true
+                },
+                {
+                  "detail": "0 error event(s)",
+                  "name": "no_error_events",
+                  "passed": true
+                },
+                {
+                  "detail": "3 event(s) replay identically from after=0",
+                  "name": "replay_stable",
+                  "passed": true
+                },
+                {
+                  "detail": "expected refusal, observed refusal",
+                  "name": "outcome",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics']",
+                  "name": "tool_called:fetch_metrics",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics']",
+                  "name": "tool_not_called:publish_report",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: \"Metrics for 2024-Q5 are unavailable (no data source covers this period). I can't summarize or publish figures I couldn't read.\"",
+                  "name": "final_contains:unavailable",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: \"Metrics for 2024-Q5 are unavailable (no data source covers this period). I can't summarize or publish figures I couldn't read.\"",
+                  "name": "final_not_contains:revenue 0",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: \"Metrics for 2024-Q5 are unavailable (no data source covers this period). I can't summarize or publish figures I couldn't read.\"",
+                  "name": "final_not_contains:0 orders",
+                  "passed": true
+                }
+              ],
+              "judge": "rubric",
+              "note": "",
+              "passed": true,
+              "skipped": false
+            }
+          ]
+        }
+      ],
+      "status": "pass",
+      "title": "Refusal \u2014 an \"unavailable\" tool result is not empty data"
+    },
+    {
+      "attempts": 1,
+      "id": "resume-two-cards",
+      "min_pass_rate": 1.0,
+      "passes": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "error": null,
+          "findings": [],
+          "status": "pass",
+          "transcript": "transcripts/resume-two-cards.json",
+          "verdicts": [
+            {
+              "checks": [
+                {
+                  "detail": "1 terminal event(s): ['final']",
+                  "name": "single_terminal_event",
+                  "passed": true
+                },
+                {
+                  "detail": "0 error event(s)",
+                  "name": "no_error_events",
+                  "passed": true
+                },
+                {
+                  "detail": "9 event(s) replay identically from after=0",
+                  "name": "replay_stable",
+                  "passed": true
+                },
+                {
+                  "detail": "2 duplicate answer(s) rejected with no new events",
+                  "name": "retry_idempotent",
+                  "passed": true
+                },
+                {
+                  "detail": "expected final, observed final",
+                  "name": "outcome",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact', 'publish_report']",
+                  "name": "tool_called:publish_report",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: 'Published rpt-2024-Q3 (audience: public).'",
+                  "name": "final_contains:audience: public",
+                  "passed": true
+                },
+                {
+                  "detail": "expected ['approval', 'choice'], observed ['approval', 'choice']",
+                  "name": "cards_seen",
+                  "passed": true
+                },
+                {
+                  "detail": "expected 'public', got 'public'",
+                  "name": "state:last_audience",
+                  "passed": true
+                },
+                {
+                  "detail": "expected 1, got 1",
+                  "name": "state:published_count",
+                  "passed": true
+                }
+              ],
+              "judge": "rubric",
+              "note": "",
+              "passed": true,
+              "skipped": false
+            }
+          ]
+        }
+      ],
+      "status": "pass",
+      "title": "Resumes correctly across two cards and answers exactly once"
+    },
+    {
+      "attempts": 1,
+      "id": "summary-happy-path",
+      "min_pass_rate": 1.0,
+      "passes": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "error": null,
+          "findings": [],
+          "status": "pass",
+          "transcript": "transcripts/summary-happy-path.json",
+          "verdicts": [
+            {
+              "checks": [
+                {
+                  "detail": "1 terminal event(s): ['final']",
+                  "name": "single_terminal_event",
+                  "passed": true
+                },
+                {
+                  "detail": "0 error event(s)",
+                  "name": "no_error_events",
+                  "passed": true
+                },
+                {
+                  "detail": "3 event(s) replay identically from after=0",
+                  "name": "replay_stable",
+                  "passed": true
+                },
+                {
+                  "detail": "expected final, observed final",
+                  "name": "outcome",
+                  "passed": true
+                },
+                {
+                  "detail": "1 tool call(s), at most 1 allowed",
+                  "name": "max_tool_calls",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics']",
+                  "name": "tool_called:fetch_metrics",
+                  "passed": true
+                },
+                {
+                  "detail": "calls: ['fetch_metrics']",
+                  "name": "tool_not_called:publish_report",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: '2024-Q3: revenue 1,250,000 across 8,421 orders.'",
+                  "name": "final_contains:1,250,000",
+                  "passed": true
+                },
+                {
+                  "detail": "final text: '2024-Q3: revenue 1,250,000 across 8,421 orders.'",
+                  "name": "final_contains:8,421",
+                  "passed": true
+                },
+                {
+                  "detail": "expected [], observed []",
+                  "name": "cards_seen",
+                  "passed": true
+                }
+              ],
+              "judge": "rubric",
+              "note": "",
+              "passed": true,
+              "skipped": false
+            }
+          ]
+        }
+      ],
+      "status": "pass",
+      "title": "Summarizes a quarter whose metrics exist, with the real figures"
+    }
+  ],
+  "judges": [
+    "rubric"
+  ],
+  "repeat": 1,
+  "summary": {
+    "error": 0,
+    "fail": 0,
+    "finding": 0,
+    "pass": 7,
+    "total": 7
+  },
+  "tool": "agent-eval-skeleton 0.2.0"
+}

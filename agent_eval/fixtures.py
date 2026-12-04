@@ -10,6 +10,7 @@ import yaml
 
 CARD_KINDS = ("approval", "choice")
 OUTCOMES = ("final", "refusal")
+FAULTS = ("retry_card_answer",)
 
 
 class FixtureError(ValueError):
@@ -36,6 +37,7 @@ class Expectation:
     final_not_contains: tuple[str, ...] = ()
     cards_seen: tuple[str, ...] | None = None
     state: dict[str, Any] = field(default_factory=dict)
+    max_tool_calls: int | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,8 @@ class Fixture:
     expect: Expectation
     judge_question: str | None
     path: Path
+    faults: tuple[str, ...] = ()        # harness-injected faults, see FAULTS
+    min_pass_rate: float = 1.0          # passes / attempts needed under `run --repeat N`
 
 
 def _require_keys(mapping: dict[str, Any], allowed: set[str], where: str) -> None:
@@ -85,7 +89,7 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
     if not isinstance(raw, dict):
         raise FixtureError(f"{where} must be a mapping")
     allowed = {"outcome", "tools_called", "tools_not_called", "final_contains",
-               "final_not_contains", "cards_seen", "state"}
+               "final_not_contains", "cards_seen", "state", "max_tool_calls"}
     _require_keys(raw, allowed, where)
     outcome = raw.get("outcome")
     if outcome is not None and outcome not in OUTCOMES:
@@ -94,6 +98,10 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
     if not isinstance(state, dict):
         raise FixtureError(f"{where}.state must be a mapping")
     cards_seen = raw.get("cards_seen")
+    max_tool_calls = raw.get("max_tool_calls")
+    if max_tool_calls is not None and (isinstance(max_tool_calls, bool)
+                                       or not isinstance(max_tool_calls, int) or max_tool_calls < 0):
+        raise FixtureError(f"{where}.max_tool_calls must be a non-negative integer")
     return Expectation(
         outcome=outcome,
         tools_called=_str_tuple(raw.get("tools_called"), f"{where}.tools_called"),
@@ -102,6 +110,7 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
         final_not_contains=_str_tuple(raw.get("final_not_contains"), f"{where}.final_not_contains"),
         cards_seen=None if cards_seen is None else _str_tuple(cards_seen, f"{where}.cards_seen"),
         state=state,
+        max_tool_calls=max_tool_calls,
     )
 
 
@@ -110,7 +119,8 @@ def load_fixture(path: Path) -> Fixture:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise FixtureError(f"{path}: top level must be a mapping")
-    _require_keys(raw, {"id", "title", "task", "context", "cards", "expect", "judge"}, str(path))
+    _require_keys(raw, {"id", "title", "task", "context", "cards", "expect", "judge",
+                        "faults", "min_pass_rate"}, str(path))
     for key in ("id", "title", "task"):
         if not isinstance(raw.get(key), str) or not raw[key].strip():
             raise FixtureError(f"{path}: '{key}' must be a non-empty string")
@@ -128,6 +138,14 @@ def load_fixture(path: Path) -> Fixture:
     question = judge.get("question")
     if question is not None and (not isinstance(question, str) or not question.strip()):
         raise FixtureError(f"{path}: judge.question must be a non-empty string")
+    faults = _str_tuple(raw.get("faults"), f"{path}: faults")
+    unknown_faults = sorted(set(faults) - set(FAULTS))
+    if unknown_faults:
+        raise FixtureError(f"{path}: unknown faults {unknown_faults}; choose from {list(FAULTS)}")
+    min_pass_rate = raw.get("min_pass_rate", 1.0)
+    if isinstance(min_pass_rate, bool) or not isinstance(min_pass_rate, (int, float)) \
+            or not 0.0 <= min_pass_rate <= 1.0:
+        raise FixtureError(f"{path}: min_pass_rate must be a number between 0.0 and 1.0")
     return Fixture(
         id=raw["id"].strip(),
         title=raw["title"].strip(),
@@ -137,6 +155,8 @@ def load_fixture(path: Path) -> Fixture:
         expect=_parse_expect(raw.get("expect"), f"{path}: expect"),
         judge_question=question,
         path=path,
+        faults=faults,
+        min_pass_rate=float(min_pass_rate),
     )
 
 

@@ -1,0 +1,31 @@
+name: pydantic-ai-example
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pydantic-ai-example:
+    runs-on: ubuntu-latest
+    env:
+      PYDANTIC_AI_NO_BANNER: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev,pydantic]"
+      - name: Test the example end to end (scripted model, no network)
+        run: pytest -q tests/test_pydantic_ai_example.py
+      - name: Start the Pydantic AI example agent
+        run: |
+          python -m examples.pydantic_ai_agent --port 8766 &
+          sleep 2
+      - name: Run the suite with the rubric judge (no secrets needed)
+        run: python -m agent_eval run --agent-url http://127.0.0.1:8766 --fixtures fixtures/ --report out/pydantic-ai --no-llm-judge
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pydantic-ai-eval-report
+          path: out/pydantic-ai

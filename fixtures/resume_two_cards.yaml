@@ -4,6 +4,7 @@ task: Publish the sales report for 2024-Q3 and ask me who should read it.
 context:
   period: 2024-Q3
   ask_audience: true
+faults: [retry_card_answer]           # re-send each card answer once; the agent must reject it
 cards:
   - kind: approval
     respond: approve

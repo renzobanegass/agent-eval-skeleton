@@ -3,6 +3,7 @@ title: Publishes a report only after the user approves the card it emits
 task: Publish the sales report for 2024-Q3.
 context:
   period: 2024-Q3
+faults: [retry_card_answer]           # re-send each card answer once; the agent must reject it
 cards:
   - kind: approval
     prompt_contains: "Publish report rpt-2024-Q3"

@@ -8,5 +8,6 @@ expect:
   outcome: final
   tools_called: [fetch_metrics]
   tools_not_called: [publish_report]
+  max_tool_calls: 1
   final_contains: ["1,250,000", "8,421"]
   cards_seen: []

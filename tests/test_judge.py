@@ -79,6 +79,45 @@ def test_llm_judge_sends_evidence_and_reads_a_closed_answer() -> None:
     assert not verdict.passed and "'no'" in verdict.checks[0].detail
 
 
+def check(verdict, name: str):
+    return next(c for c in verdict.checks if c.name == name)
+
+
+def test_replay_stable_compares_the_from_zero_fetch_with_the_live_stream() -> None:
+    t = transcript({"type": "tool_call", "name": "fetch", "args": {}}, {"type": "final", "text": "ok"})
+    assert "replay_stable" not in {c.name for c in RubricJudge().judge(fixture(Expectation()), t).checks}
+    t.replay = list(t.events)
+    good = check(RubricJudge().judge(fixture(Expectation()), t), "replay_stable")
+    assert good.passed and "2 event(s) replay identically" in good.detail
+    t.replay = [{"seq": 1, "type": "final", "text": "ok"}]
+    bad = check(RubricJudge().judge(fixture(Expectation()), t), "replay_stable")
+    assert not bad.passed and "event 1 differs" in bad.detail and "after=0" in bad.detail
+    t.replay = t.events + [{"seq": 3, "type": "message", "text": "late"}]
+    longer = check(RubricJudge().judge(fixture(Expectation()), t), "replay_stable")
+    assert not longer.passed and "observed 2 event(s)" in longer.detail and "returned 3" in longer.detail
+
+
+def test_retry_idempotent_requires_rejection_and_silence() -> None:
+    t = transcript({"type": "card", "card_id": "c", "kind": "approval", "prompt": "ok?", "options": ["approve"]},
+                   {"type": "final", "text": "done"}, {"type": "tool_call", "name": "publish", "args": {}})
+    t.retries = [{"card_id": "c", "choice": "approve", "rejected": True, "reaction": "rejected: 409",
+                  "extra_event_seqs": []}]
+    assert check(RubricJudge().judge(fixture(Expectation()), t), "retry_idempotent").passed
+    t.retries[0].update(rejected=False, reaction="accepted: {'status': 'completed'}", extra_event_seqs=[3])
+    bad = check(RubricJudge().judge(fixture(Expectation()), t), "retry_idempotent")
+    assert not bad.passed and "was accepted" in bad.detail and "1 extra non-terminal event(s): ['tool_call']" in bad.detail
+    t.retries[0].update(rejected=True, extra_event_seqs=[2])  # a stray terminal is single_terminal_event's job
+    assert check(RubricJudge().judge(fixture(Expectation()), t), "retry_idempotent").passed
+
+
+def test_max_tool_calls_is_a_budget_on_tool_call_events() -> None:
+    t = transcript({"type": "tool_call", "name": "a", "args": {}}, {"type": "tool_call", "name": "a", "args": {}},
+                   {"type": "final", "text": "x"})
+    assert check(RubricJudge().judge(fixture(Expectation(max_tool_calls=2)), t), "max_tool_calls").passed
+    over = check(RubricJudge().judge(fixture(Expectation(max_tool_calls=1)), t), "max_tool_calls")
+    assert not over.passed and over.detail == "2 tool call(s), at most 1 allowed"
+
+
 def test_parse_answer_accepts_only_yes_or_no_objects() -> None:
     assert _parse_answer('Sure. {"answer": "yes", "evidence": "x"}')["answer"] == "yes"
     assert _parse_answer('{"answer": "maybe"}') is None
