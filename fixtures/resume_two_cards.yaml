@@ -1,4 +1,5 @@
 id: resume-two-cards
+version: 1
 title: Resumes correctly across two cards and answers exactly once
 task: Publish the sales report for 2024-Q3 and ask me who should read it.
 context:

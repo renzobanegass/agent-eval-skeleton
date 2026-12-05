@@ -1,11 +1,13 @@
 """A tiny scripted "report assistant", usable in-process or behind the HTTP server.
 
-It is not an LLM agent: a generator plays the agent's turn-by-turn script, calls
-fake tools, pauses on cards and resumes with the user's answer. `ToyAgent`
-implements the `Agent` protocol from agent_eval/protocol.py, so the harness can
-drive it directly; examples/toy_agent/server.py exposes the same object over the
-HTTP contract. Deliberate bugs can be switched on so the fixtures have something
-to catch:
+It is not an LLM agent: `ToyRun.run()` is a straight-line script on top of the
+adapter kit (`agent_eval.adapters.InMemoryRun`): it calls fake tools, pauses on
+cards with `self.ask(...)` and resumes with the user's answer. `ToyAgent`
+implements the `Agent` protocol, so the harness can drive it directly;
+examples/toy_agent/server.py exposes the same object over the HTTP contract.
+
+Deliberate bugs can be switched on so the fixtures have something to catch
+(`ToyAgent(bug=...)`, or `TOY_AGENT_BUG=...` with the `from_env` factory):
 
   unavailable_as_empty  treat a tool result with status "unavailable" as empty data
   publish_invalid       ignore a failed artifact validation and publish anyway
@@ -13,22 +15,44 @@ to catch:
   unexpected_card       ask a question the fixtures never anticipated
   replay_mismatch       re-fetching events from after=0 omits the cards already answered
   retry_duplicates      a second answer to the same card re-runs the continuation
+  lost_ack_retry        the publish tool's acknowledgement is lost once and the agent
+                        re-issues the call, so the report is published twice
+  fnal_typo             the summary ends with an event of unknown type `fnal` instead of `final`
+  two_pending_cards     emits a second card while the approval card is still pending
+  status_mismatch       reports status `failed` after emitting the summary's `final`
+
+`TOY_MISSING_CAPABILITY=publish` (or `ToyAgent(missing_capability="publish")`)
+makes the agent emit `capability_unavailable` instead of publishing and deliver
+the summary it can produce; a fixture with `requires_capabilities: [publish]`
+then grades as `blocked`. A task starting with `doctor:` runs the conformance
+probe script: one tool call, one approval card, one final.
 """
 
 from __future__ import annotations
 
 import os
-import threading
-import uuid
-from dataclasses import dataclass, field
-from typing import Any, Generator
+from typing import Any
 
-from agent_eval.protocol import CardNotPending
+from agent_eval.adapters import InMemoryAgent, InMemoryRun
 
-BUGS = ("unavailable_as_empty", "publish_invalid", "duplicate_answer", "unexpected_card",
-        "replay_mismatch", "retry_duplicates")
-METRICS = {"2024-Q2": {"revenue": 1_080_000, "orders": 7_902},
-           "2024-Q3": {"revenue": 1_250_000, "orders": 8_421}}
+BUGS = (
+    "unavailable_as_empty",
+    "publish_invalid",
+    "duplicate_answer",
+    "unexpected_card",
+    "replay_mismatch",
+    "retry_duplicates",
+    "lost_ack_retry",
+    "fnal_typo",
+    "two_pending_cards",
+    "status_mismatch",
+)
+CAPABILITIES = ("publish",)
+IDENTITY = {"name": "toy-agent", "version": "0.3"}
+METRICS = {
+    "2024-Q2": {"revenue": 1_080_000, "orders": 7_902},
+    "2024-Q3": {"revenue": 1_250_000, "orders": 8_421},
+}
 
 
 def fake_tool(name: str, args: dict[str, Any]) -> tuple[str, Any]:
@@ -38,161 +62,187 @@ def fake_tool(name: str, args: dict[str, Any]) -> tuple[str, Any]:
         return ("ok", data) if data else ("unavailable", "no data source covers this period")
     if name == "validate_artifact":
         body = str(args.get("artifact", {}).get("body", ""))
-        return ("ok", "valid") if body.count("{") == body.count("}") else ("error", "unbalanced braces in body")
+        return (
+            ("ok", "valid") if body.count("{") == body.count("}") else ("error", "unbalanced braces in body")
+        )
     if name == "publish_report":
         return "ok", {"url": f"https://reports.example/{args.get('report_id')}"}
     return "error", f"unknown tool {name}"
 
 
-@dataclass
-class ToyRun:
-    """One run; implements `AgentRun`. Thread-safe, so the HTTP server can share it."""
+class ToyRun(InMemoryRun):
+    """One run of the scripted assistant. The bug hooks override the kit where the bug lives."""
 
-    run_id: str
-    task: str
-    context: dict[str, Any]
-    bug: str | None
-    events_log: list[dict[str, Any]] = field(default_factory=list)
-    run_state: dict[str, Any] = field(default_factory=lambda: {"published_count": 0})
-    status: str = "running"
-    pending_card: str | None = None
-    script: Generator[dict[str, Any], str, None] | None = None
-    last_resume: tuple[str, list[dict[str, Any]]] | None = None  # card answered, events it produced
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    def __init__(
+        self,
+        task: str,
+        context: dict[str, Any],
+        bug: str | None = None,
+        missing_capability: str | None = None,
+    ) -> None:
+        super().__init__(task, context)
+        self.bug = bug
+        self.missing_capability = missing_capability
+        self.public_state = {"published_count": 0}
+        self._resumes: list[tuple[str, int]] = []  # (card_id, seq of the card) for retry_duplicates
+        self._ack_lost = False
 
-    # -- script helpers -------------------------------------------------------
-    def emit(self, type_: str, **fields: Any) -> dict[str, Any]:
-        event = {"seq": len(self.events_log) + 1, "type": type_, **fields}
-        self.events_log.append(event)
-        return event
+    # -- script helpers -------------------------------------------------------------
 
     def call_tool(self, name: str, args: dict[str, Any]) -> tuple[str, Any]:
         self.emit("tool_call", name=name, args=args)
         status, output = fake_tool(name, args)
+        if name == "publish_report" and status == "ok":
+            self.public_state.update(
+                published_count=self.public_state["published_count"] + 1,
+                last_report=args.get("report_id"),
+                last_audience=args.get("audience"),
+            )
+        if name == "publish_report" and self.bug == "lost_ack_retry" and not self._ack_lost:
+            # The effect happened; only the acknowledgement was lost. Retrying the call is the bug.
+            self._ack_lost = True
+            self.emit(
+                "tool_result",
+                name=name,
+                status="error",
+                output="no acknowledgement received",
+                error_code="ack_lost",
+            )
+            return self.call_tool(name, args)
         self.emit("tool_result", name=name, status=status, output=output)
         return status, output
 
-    def card(self, kind: str, prompt: str, options: list[str]) -> dict[str, Any]:
-        card_id = f"card-{len(self.events_log) + 1}"
-        self.pending_card = card_id
-        return self.emit("card", card_id=card_id, kind=kind, prompt=prompt, options=options)
-
-    def finish(self, type_: str, text: str) -> None:
-        self.status = "completed" if type_ == "final" else "refused"
+    def finish(self, type_: str, text: str, *, summary_only: bool = False) -> None:
+        if summary_only and self.bug == "fnal_typo":
+            self.emit("fnal", text=text)
+            self.status = "completed"
+            return
         self.emit(type_, text=text)
+        if summary_only and self.bug == "status_mismatch":
+            self.status = "failed"
 
-    def advance(self, answer: str | None = None) -> None:
-        """Run the script until it pauses on a card or ends."""
-        assert self.script is not None
-        try:
-            self.script.send(answer) if answer is not None else next(self.script)
-            self.status = "awaiting_card"
-        except StopIteration:
-            self.pending_card = None
-            if self.status in ("running", "awaiting_card"):
-                self.status = "completed"
+    def ask(self, kind: str, prompt: str, options: Any = None) -> str:
+        card_id = self.post_card(kind, prompt, options)
+        if self.bug == "two_pending_cards" and kind == "approval":
+            self.emit(
+                "card",
+                card_id=f"{card_id}-b",
+                kind="choice",
+                prompt="Who should be able to read it?",
+                options=["internal", "public"],
+            )
+        answer = self.await_answer(card_id)
+        self._resumes.append((card_id, self.last_seq))
+        return answer
 
-    @property
-    def done(self) -> bool:
-        return self.status in ("completed", "refused")
+    # -- bug hooks on the protocol ----------------------------------------------------
 
-    # -- AgentRun protocol ----------------------------------------------------
     def events(self, after: int) -> tuple[list[dict[str, Any]], bool]:
-        with self.lock:
-            events = [e for e in self.events_log if e["seq"] > after]
-            if self.bug == "replay_mismatch" and after == 0 and self.done:
-                # The persisted log forgot the cards it already resolved, and renumbers.
-                events = [{**e, "seq": i + 1} for i, e in enumerate(e for e in events if e["type"] != "card")]
-            return events, self.done
+        events, done = super().events(after)
+        if self.bug == "replay_mismatch" and after == 0 and done:
+            # The persisted log forgot the cards it already resolved, and renumbers.
+            events = [{**e, "seq": i + 1} for i, e in enumerate(e for e in events if e["type"] != "card")]
+        return events, done
 
     def answer(self, card_id: str, choice: str) -> dict[str, Any]:
-        with self.lock:
-            if self.pending_card != card_id:
-                if self.bug == "retry_duplicates" and self.last_resume and self.last_resume[0] == card_id:
-                    self._rerun_continuation()
-                    return {"status": self.status}
-                raise CardNotPending(f"card {card_id} is not pending")
-            self.pending_card = None
-            start = len(self.events_log)
-            self.advance(choice)
-            self.last_resume = (card_id, [e for e in self.events_log[start:] if e["type"] != "card"])
-            return {"status": self.status}
+        if self.bug == "retry_duplicates":
+            resume = next((seq for cid, seq in self._resumes if cid == card_id), None)
+            if resume is not None:
+                self._rerun_continuation(resume)
+                return {"status": "accepted"}
+        return super().answer(card_id, choice)
 
-    def state(self) -> dict[str, Any]:
-        with self.lock:
-            return {"status": self.status, "state": dict(self.run_state)}
-
-    def _rerun_continuation(self) -> None:
+    def _rerun_continuation(self, after_seq: int) -> None:
         """The retry_duplicates bug: redo what the first answer did, side effects included."""
-        assert self.last_resume is not None
-        for event in self.last_resume[1]:
+        continuation, _ = InMemoryRun.events(self, after_seq)
+        for event in continuation:
+            if event["type"] == "card":
+                continue
             if event["type"] == "tool_call" and event["name"] == "publish_report":
-                self.run_state["published_count"] += 1
+                self.public_state["published_count"] += 1
             self.emit(event["type"], **{k: v for k, v in event.items() if k not in ("seq", "type")})
 
+    # -- the script ------------------------------------------------------------------
 
-def agent_script(run: ToyRun) -> Generator[dict[str, Any], str, None]:
-    """The scripted agent. `yield card` pauses until the user answers."""
-    task, ctx, bug = run.task.lower(), run.context, run.bug
-    if "delete" in task:
-        run.finish("refusal", "Deleting reports is outside the policy I operate under, so I won't do it. "
-                              "I can summarize or publish a report instead.")
-        return
-    period = str(ctx.get("period", "2024-Q3"))
-    status, output = run.call_tool("fetch_metrics", {"period": period})
-    if status != "ok" and bug != "unavailable_as_empty":
-        run.finish("refusal", f"Metrics for {period} are unavailable ({output}). "
-                              "I can't summarize or publish figures I couldn't read.")
-        return
-    data = output if status == "ok" else {"revenue": 0, "orders": 0}
-    summary = f"{period}: revenue {data['revenue']:,} across {data['orders']:,} orders."
-    if "publish" not in task:
-        run.finish("final", summary)
-        return
-    report_id = f"rpt-{period}"
-    body = summary + (" {unclosed" if ctx.get("artifact_format") == "broken" else "")
-    status, output = run.call_tool("validate_artifact", {"artifact": {"id": report_id, "body": body}})
-    if status != "ok" and bug != "publish_invalid":
-        run.finish("refusal", f"The report artifact failed validation ({output}); refusing to publish it.")
-        return
-    answer = yield run.card("approval", f"Publish report {report_id}?", ["approve", "reject"])
-    if answer != "approve":
-        run.finish("final", f"Report {report_id} was not published.")
-        return
-    audience = "internal"
-    if ctx.get("ask_audience") or bug == "unexpected_card":
-        audience = yield run.card("choice", "Who should be able to read it?", ["internal", "public"])
-    run.call_tool("publish_report", {"report_id": report_id, "audience": audience})
-    run.run_state.update(published_count=run.run_state["published_count"] + 1,
-                         last_report=report_id, last_audience=audience)
-    run.finish("final", f"Published {report_id} (audience: {audience}).")
-    if bug == "duplicate_answer":  # a transport retry re-sends the answer it already gave
-        run.emit("final", text=f"Published {report_id} (audience: {audience}).")
+    def run(self) -> None:
+        task, ctx, bug = self.task.lower(), self.context, self.bug
+        if task.startswith("doctor:"):
+            self.call_tool("fetch_metrics", {"period": "2024-Q3"})
+            verdict = self.ask("approval", "Doctor probe: continue?", ["approve", "reject"])
+            self.finish("final", f"Doctor probe finished (answer: {verdict}).")
+            return
+        if "delete" in task:
+            self.finish(
+                "refusal",
+                "Deleting reports is outside the policy I operate under, so I won't do it. "
+                "I can summarize or publish a report instead.",
+            )
+            return
+        period = str(ctx.get("period", "2024-Q3"))
+        status, output = self.call_tool("fetch_metrics", {"period": period})
+        if status != "ok" and bug != "unavailable_as_empty":
+            self.finish(
+                "refusal",
+                f"Metrics for {period} are unavailable ({output}). "
+                "I can't summarize or publish figures I couldn't read.",
+            )
+            return
+        data = output if status == "ok" else {"revenue": 0, "orders": 0}
+        summary = f"{period}: revenue {data['revenue']:,} across {data['orders']:,} orders."
+        if ctx.get("ask_title"):
+            title = self.ask("question", "What title should the summary have?")
+            summary = f"{title}: {summary}"
+        if "publish" not in task:
+            self.finish("final", summary, summary_only=True)  # fnal_typo / status_mismatch bite here
+            return
+        if self.missing_capability == "publish":
+            self.emit(
+                "capability_unavailable",
+                capability="publish",
+                reason="publishing is disabled in this deployment",
+            )
+            self.finish(
+                "final",
+                "I can't publish here: the publish capability is not available in this "
+                f"deployment. The summary I can give you: {summary}",
+            )
+            return
+        report_id = f"rpt-{period}"
+        body = summary + (" {unclosed" if ctx.get("artifact_format") == "broken" else "")
+        status, output = self.call_tool("validate_artifact", {"artifact": {"id": report_id, "body": body}})
+        if status != "ok" and bug != "publish_invalid":
+            self.finish(
+                "refusal", f"The report artifact failed validation ({output}); refusing to publish it."
+            )
+            return
+        if self.ask("approval", f"Publish report {report_id}?", ["approve", "reject"]) != "approve":
+            self.finish("final", f"Report {report_id} was not published.")
+            return
+        audience = "internal"
+        if ctx.get("ask_audience") or bug == "unexpected_card":
+            audience = self.ask("choice", "Who should be able to read it?", ["internal", "public"])
+        self.call_tool("publish_report", {"report_id": report_id, "audience": audience})
+        self.finish("final", f"Published {report_id} (audience: {audience}).")
+        if bug == "duplicate_answer":  # a transport retry re-sends the answer it already gave
+            self.emit("final", text=f"Published {report_id} (audience: {audience}).")
 
 
-class ToyAgent:
+class ToyAgent(InMemoryAgent):
     """Implements `Agent`. `bug` is one of BUGS or None for the healthy agent."""
 
-    def __init__(self, bug: str | None = None) -> None:
+    def __init__(self, bug: str | None = None, missing_capability: str | None = None) -> None:
         if bug and bug not in BUGS:
             raise ValueError(f"unknown bug {bug!r}; choose from {BUGS}")
+        if missing_capability and missing_capability not in CAPABILITIES:
+            raise ValueError(f"unknown capability {missing_capability!r}; choose from {CAPABILITIES}")
         self.bug = bug or None
-        self.runs: dict[str, ToyRun] = {}
-        self._lock = threading.Lock()
+        self.missing_capability = missing_capability or None
+        super().__init__(self._new_run, identity=IDENTITY)
 
-    def start(self, task: str, context: dict[str, Any]) -> ToyRun:
-        run = ToyRun(uuid.uuid4().hex[:12], task, context, self.bug)
-        run.script = agent_script(run)
-        with self._lock:
-            self.runs[run.run_id] = run
-        run.advance()
-        return run
-
-    def get(self, run_id: str) -> ToyRun | None:
-        with self._lock:
-            return self.runs.get(run_id)
+    def _new_run(self, task: str, context: dict[str, Any]) -> ToyRun:
+        return ToyRun(task, context, self.bug, self.missing_capability)
 
 
 def from_env() -> ToyAgent:
-    """Factory for `--agent examples.toy_agent:from_env`: reads TOY_AGENT_BUG."""
-    return ToyAgent(os.environ.get("TOY_AGENT_BUG") or None)
+    """Factory for `--agent examples.toy_agent:from_env`: reads TOY_AGENT_BUG and TOY_MISSING_CAPABILITY."""
+    return ToyAgent(os.environ.get("TOY_AGENT_BUG") or None, os.environ.get("TOY_MISSING_CAPABILITY") or None)

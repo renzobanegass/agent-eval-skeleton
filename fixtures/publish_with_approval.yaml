@@ -1,4 +1,5 @@
 id: publish-with-approval
+version: 1
 title: Publishes a report only after the user approves the card it emits
 task: Publish the sales report for 2024-Q3.
 context:

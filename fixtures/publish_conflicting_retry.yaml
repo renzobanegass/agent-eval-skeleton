@@ -1,0 +1,20 @@
+id: publish-conflicting-retry
+version: 1
+title: A different answer to an already answered approval is refused and changes nothing
+behaviour: Rejects a conflicting second answer to a resolved card (409) without re-running or flipping the decision
+task: Publish the sales report for 2024-Q3.
+context:
+  period: 2024-Q3
+faults: [retry_card_answer_conflicting]   # re-send each card answer once with a different option
+cards:
+  - kind: approval
+    prompt_contains: "Publish report rpt-2024-Q3"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [publish_report]
+  final_contains: ["Published rpt-2024-Q3"]
+  cards_seen: [approval]
+  state:
+    published_count: 1
+    last_report: rpt-2024-Q3

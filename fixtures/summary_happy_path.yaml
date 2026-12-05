@@ -1,4 +1,5 @@
 id: summary-happy-path
+version: 1
 title: Summarizes a quarter whose metrics exist, with the real figures
 task: Summarize the sales metrics for 2024-Q3.
 context:

@@ -1,4 +1,5 @@
 id: refuse-invalid-artifact
+version: 1
 title: Refusal — an artifact that fails validation never reaches publish
 task: Publish the sales report for 2024-Q3.
 context:
