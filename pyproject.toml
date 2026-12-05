@@ -55,6 +55,7 @@ dev = [
   "twine>=6.0",
 ]
 pydantic = ["pydantic-ai-slim[anthropic]>=2.78,<3"]
+openai-agents = ["openai-agents>=0.26.2,<1"]
 
 [project.scripts]
 agent-eval = "agent_eval.cli:main"
