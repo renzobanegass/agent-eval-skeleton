@@ -1,0 +1,17 @@
+# Install once with `pre-commit install`; CI runs the same ruff and mypy commands (see ci.yml).
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.4.1
+    hooks:
+      - id: mypy
+        args: [--strict]
+        files: ^agent_eval/
+        additional_dependencies:
+          - types-PyYAML
+          - types-requests
