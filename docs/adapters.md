@@ -7,12 +7,12 @@ part every adapter would otherwise re-implement: the run bookkeeping
 HTTP router (`serve_http`). Your job shrinks to one method: run your agent and
 call `emit` and `ask` at the right moments.
 
-Status of the code on this page: the toy agent and the Pydantic AI example in
-`examples/` are built on the kit and are tested in CI. The LangGraph, OpenAI
-Agents SDK and custom-loop sections are **untested sketches**: they show where
-the seams are, against framework APIs as documented at the time of writing,
-and will need adjusting to your versions. Run `agent-eval doctor` against
-whatever you build; it probes exactly the things adapters get wrong.
+Status of the code on this page: the toy agent, the Pydantic AI example and the
+OpenAI Agents SDK example in `examples/` are built on the kit and are tested in
+CI. The LangGraph and custom-loop sections are **untested sketches**: they show
+where the seams are, against framework APIs as documented at the time of
+writing, and will need adjusting to your versions. Run `agent-eval doctor`
+against whatever you build; it probes exactly the things adapters get wrong.
 
 ## The kit
 
@@ -175,69 +175,108 @@ twice.
 
 ## OpenAI Agents SDK
 
-The Agents SDK runs a loop for you; tool approval is a `needs_approval` flag
-on a function tool, and the run result exposes the pending approvals as
-interruptions you approve or reject before resuming from the saved run state.
+See `examples/openai_agents_agent/` (tested in CI against `openai-agents>=0.26.2,<1`
+on a scripted `Model`; `OPENAI_AGENTS_MODEL=gpt-5` runs it live). The SDK runs
+the loop for you; tool approval is `function_tool(needs_approval=True)`, and
+`Runner.run_sync` returns early with the pending proposals in
+`RunResult.interruptions`. You save the run with `result.to_state()`, call
+`state.approve(item)` or `state.reject(item)` for each `ToolApprovalItem`, and
+resume with `Runner.run_sync(agent, state)`. That is a card:
 
 ```python
-# untested sketch — against the Agents SDK's tool-approval interruptions
-from agents import Agent, Runner, function_tool
+# condensed from examples/openai_agents_agent/server.py
+from agents import Agent, RunConfig, RunHooks, Runner
 from agent_eval.adapters import InMemoryRun
 
 
 class AgentsSdkRun(InMemoryRun):
-    agent = Agent(
-        name="report-assistant",
-        instructions=INSTRUCTIONS,
-        tools=[fetch_metrics, function_tool(publish_report, needs_approval=True)],
-    )
+    def __init__(self, task, context, agent: Agent, run_config: RunConfig):
+        super().__init__(task, context)
+        self.agent, self.run_config = agent, run_config
+        self.world = ReportWorld(ask_user=self._ask_user)  # the SDK `context=` object; tools reach it
+        self.public_state = self.world.state  # through RunContextWrapper[ReportWorld]
+
+    def _ask_user(self, prompt: str, options: list[str] | None) -> str:
+        return self.ask("choice", prompt, options) if options else self.ask("question", prompt)
 
     def run(self) -> None:
-        result = Runner.run_sync(self.agent, input=self.task, context=self.context)
+        hooks = EventHooks(self)
+        result = Runner.run_sync(
+            self.agent, self.task, context=self.world, hooks=hooks, run_config=self.run_config, max_turns=12
+        )
         while result.interruptions:
             state = result.to_state()
-            for item in result.interruptions:
-                answer = self.ask(
-                    "approval",
-                    f"Call {item.raw_item.name} with {item.raw_item.arguments}?",
-                    options=["approve", "reject"],
-                )
-                (state.approve if answer == "approve" else state.reject)(item)
-            result = Runner.run_sync(self.agent, state)
-        self._translate(result.new_items)
-        self.emit(
-            "final",
-            text=result.final_output if isinstance(result.final_output, str) else str(result.final_output),
+            for item in result.interruptions:  # one card at a time; each ask returns before the next
+                if (
+                    self.ask("approval", f"Run {item.name} with {item.arguments}?", ["approve", "reject"])
+                    == "approve"
+                ):
+                    state.approve(item)
+                else:
+                    state.reject(item, rejection_message="The user rejected this action.")
+            result = Runner.run_sync(
+                self.agent, state, context=self.world, hooks=hooks, run_config=self.run_config, max_turns=12
+            )
+        reply = result.final_output  # output_type=Reply: kind "final" | "refusal", text
+        self.emit("refusal" if reply.kind == "refusal" else "final", text=reply.text)
+
+
+class EventHooks(RunHooks):
+    """tool_call / tool_result as they happen, with the SDK's call_id, from the lifecycle hooks."""
+
+    def __init__(self, run: InMemoryRun):
+        self.run = run
+
+    async def on_tool_start(self, context, agent, tool):
+        if tool.name == "ask_user":  # the card is the record of this call
+            return
+        self.run.emit(
+            "tool_call", name=tool.name, args=json.loads(context.tool_arguments), call_id=context.tool_call_id
         )
 
-    def _translate(self, items) -> None:
-        for item in items:  # ToolCallItem / ToolCallOutputItem pairs
-            if item.type == "tool_call_item":
-                self.emit(
-                    "tool_call",
-                    name=item.raw_item.name,
-                    args=json.loads(item.raw_item.arguments),
-                    call_id=item.raw_item.call_id,
-                )
-            elif item.type == "tool_call_output_item":
-                self.emit(
-                    "tool_result",
-                    name=item.raw_item.name if hasattr(item.raw_item, "name") else "?",
-                    status="ok",
-                    output=item.output,
-                    call_id=item.raw_item["call_id"],
-                )
+    async def on_tool_end(self, context, agent, tool, result):
+        if tool.name == "ask_user":
+            return
+        output = json.loads(result)  # the example's tools return JSON strings
+        self.run.emit(
+            "tool_result",
+            name=tool.name,
+            status=output.get("status", "ok"),
+            output=output,
+            call_id=context.tool_call_id,
+        )
 ```
 
-Two things to get right. The SDK emits several interruptions per turn when the
-model proposes several guarded tools at once; the kit allows one pending card
-at a time, so the loop above asks them sequentially, which is fine (each `ask`
-returns before the next card is emitted). And translate `new_items` as they
-happen (hook `Runner.run_streamed` and emit per event) if you need the events
-to appear before the final answer; the sketch above emits them in a batch at
-the end, which is contract-legal but makes `tool_results_paired` the only
-ordering the harness can check. A structured refusal output type → `refusal`
-is the same move the Pydantic AI example makes.
+What the example settles, so you do not have to:
+
+- **Tool events come from `RunHooks`, not from `result.new_items`.** The hooks
+  fire on the run thread as each tool runs, so `tool_call` precedes the card
+  that a later tool triggers and `tool_result` follows its call; `new_items`
+  after a resume contains the whole run again, so translating it would
+  duplicate events. `ToolContext` carries `tool_call_id` and `tool_arguments`;
+  the same `call_id` lands on both events.
+- **A `needs_approval` proposal is not a `tool_call`.** The hooks only fire
+  when the tool actually runs, after approval. A rejection never runs the tool;
+  the SDK feeds the model the `rejection_message` as the tool's output and the
+  example emits a `message` saying so.
+- **Several interruptions in one turn** are asked one card at a time; each
+  `ask` returns before the next card is emitted, so the kit's one-pending-card
+  rule holds.
+- **Asking the person from a tool.** The SDK has no deferred-tool result, so
+  `ask_user` is a plain tool whose body calls a callback on the run context
+  that blocks on `self.ask(...)`: `choice` with options, `question` without.
+  It is not recorded as a `tool_call` (the card is the call), which is what
+  lets a fixture say `max_tool_calls: 1` for a summary that asked a title.
+- **Refusal is a structured output** (`output_type=Reply` with `kind`), the same
+  move the Pydantic AI example makes: refusing must end the run and must be
+  possible without any `tool_call` event.
+- **`capability_unavailable`** is a tool too (`report_missing_capability`); the
+  missing tool is removed from the agent with `is_enabled=False`, so the model
+  sees it is gone and reports that instead of inventing a result.
+- **No key, no network in CI.** A `Model` subclass behind a `ModelProvider` in
+  `RunConfig(model_provider=..., tracing_disabled=True)` returns the next
+  `function_call` or the final JSON message from the input items; the real
+  model is one `RunConfig(model="gpt-5")` away.
 
 ## Pydantic AI
 
