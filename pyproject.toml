@@ -4,23 +4,93 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-eval-skeleton"
-version = "0.2.0"
+dynamic = ["version"]
 description = "A small black-box evaluation harness for LLM agents: fixtures as YAML, a simulated user bound to the agent's cards, judges grounded in recorded evidence, diffable reports."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Renzo Banegas" }]
 requires-python = ">=3.11"
 dependencies = ["pyyaml>=6.0", "requests>=2.31"]
+keywords = [
+  "llm",
+  "agents",
+  "evaluation",
+  "evals",
+  "testing",
+  "human-in-the-loop",
+  "black-box",
+  "ci",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Quality Assurance",
+  "Topic :: Software Development :: Testing",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/renzobanegass/agent-eval-skeleton"
+Repository = "https://github.com/renzobanegass/agent-eval-skeleton"
+Issues = "https://github.com/renzobanegass/agent-eval-skeleton/issues"
+Changelog = "https://github.com/renzobanegass/agent-eval-skeleton/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/renzobanegass/agent-eval-skeleton/tree/main/docs"
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.17",
+  "mypy>=1.14",
+  "types-PyYAML>=6.0",
+  "types-requests>=2.31",
+  "build>=1.2",
+  "twine>=6.0",
+]
 pydantic = ["pydantic-ai-slim[anthropic]>=2.78,<3"]
 
 [project.scripts]
 agent-eval = "agent_eval.cli:main"
 
+[tool.setuptools.dynamic]
+version = { attr = "agent_eval.__version__" }
+
 [tool.setuptools.packages.find]
 include = ["agent_eval*"]
 
+[tool.setuptools.package-data]
+agent_eval = ["py.typed"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: takes more than a few seconds (builds a distribution, starts servers)"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["out", "baseline"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Docstrings are required in the library (agent_eval/) but not in tests or examples.
+"tests/**" = ["D1"]
+"examples/**" = ["D1"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["agent_eval"]
+strict = true
+warn_unreachable = true
+pretty = true
