@@ -5,6 +5,10 @@
 [![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)](pyproject.toml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+![Terminal demo: doctor the reference agent, plant a bug, watch the suite name the failed checks, then pass and gate on the baseline](docs/demo.gif)
+
+*`doctor`, a planted bug, the suite naming what broke, a green run and the baseline gate, in about a minute. Regenerate with [`docs/demo.tape`](docs/demo.tape).*
+
 A small, dependency-light harness for evaluating LLM agents from the outside.
 It drives an agent through four HTTP endpoints (or an in-process Python object
 with the same four methods), plays a scripted user whose answers are bound to

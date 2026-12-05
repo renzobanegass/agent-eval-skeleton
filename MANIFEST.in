@@ -3,5 +3,6 @@ graft fixtures
 graft tests
 graft examples
 graft docs
+exclude docs/demo.gif docs/demo.tape
 include CHANGELOG.md CONTRIBUTING.md SECURITY.md
 global-exclude __pycache__ *.py[cod]
