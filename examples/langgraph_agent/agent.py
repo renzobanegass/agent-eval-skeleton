@@ -22,8 +22,12 @@ the three framework concepts that matter for human-in-the-loop are:
 Node re-execution is the trap. Everything the ``tools`` node does before an
 ``interrupt()`` runs again after the resume, so the node keeps no side effects
 ahead of an interrupt and memoises each tool execution by its ``tool_call_id``
-on the ``Observer`` (see ``ToolContext``): a tool runs once per call id no
-matter how many times the node is replayed.
+(see ``ToolContext``): a tool runs once per call id no matter how many times the
+node is replayed. The memo must not skip the ``interrupt()`` call itself:
+LangGraph matches ``interrupt()`` calls to resume values by their order inside
+the node, so a replay that skips one would feed the next card's answer to the
+wrong call (``benchmarks/frameworks`` measures exactly this with two
+interrupting calls in one turn).
 
 Model selection: ``build_model()`` reads ``LANGGRAPH_MODEL`` (any
 ``init_chat_model`` string, e.g. ``anthropic:claude-sonnet-5-5``; the
@@ -201,12 +205,16 @@ class ToolContext:
     ``world`` is the side-effect summary (``published_count``, ``last_report``,
     ``last_audience``); ``results`` memoises tool executions by ``tool_call_id``
     so a node replayed after ``interrupt()`` does not run a tool twice.
+    ``memoise=False`` disables that guard (the node then behaves like a plain
+    tools node); it exists so ``benchmarks/frameworks`` can measure what the
+    guard prevents, and is not meant for serving.
     """
 
     observer: Observer
     world: dict[str, Any] = field(default_factory=lambda: {"published_count": 0})
     missing_capability: str | None = None
     results: dict[str, ToolMessage] = field(default_factory=dict)
+    memoise: bool = True
 
 
 class State(TypedDict):
@@ -243,10 +251,15 @@ def _tool_message(call: ToolCall, content: Any) -> ToolMessage:
 
 
 def _execute(call: ToolCall, ctx: ToolContext) -> ToolMessage:
-    """Run one tool call once, memoised by call id, reporting it to the observer."""
+    """Run one tool call once, memoised by call id, reporting it to the observer.
+
+    Every ``interrupt()`` is called on every replay of the node, memo hit or not.
+    LangGraph pairs ``interrupt()`` calls with resume values by their order inside the
+    node, so skipping one on a replay (because its tool already ran) would hand the
+    next card's answer to the wrong call. Only the side effects after the interrupt
+    (running the tool, emitting its events, noting a rejection) are memoised.
+    """
     call_id = str(call["id"])
-    if call_id in ctx.results:
-        return ctx.results[call_id]
     name, args = str(call["name"]), dict(call["args"])
     if name == "ask_user":
         prompt = str(args.get("prompt") or "Your answer?")
@@ -255,21 +268,22 @@ def _execute(call: ToolCall, ctx: ToolContext) -> ToolMessage:
         if options:
             payload["options"] = options
         answer = interrupt(payload)  # the card IS the tool call; nothing is emitted for it
-        message = _tool_message(call, str(answer))
-    elif name in APPROVAL_TOOLS and ctx.missing_capability == "publish":
+        return _tool_message(call, str(answer))
+    decision: Any = "approve"
+    if name in APPROVAL_TOOLS and ctx.missing_capability != "publish":
+        decision = interrupt(
+            {"kind": "approval", "prompt": approval_prompt(name, args), "options": ["approve", "reject"]}
+        )
+    if ctx.memoise and call_id in ctx.results:
+        return ctx.results[call_id]  # a replayed node: the side effects below already happened
+    if name in APPROVAL_TOOLS and ctx.missing_capability == "publish":
         reason = "publishing is disabled in this deployment"
         ctx.observer.capability_unavailable("publish", reason)
         message = _tool_message(call, {"status": "unavailable", "reason": reason, "capability": "publish"})
+    elif decision != "approve":
+        ctx.observer.note(f"{name} was not run: the user rejected it.")
+        message = _tool_message(call, DENIED_RESULT)
     else:
-        if name in APPROVAL_TOOLS:
-            decision = interrupt(
-                {"kind": "approval", "prompt": approval_prompt(name, args), "options": ["approve", "reject"]}
-            )
-            if decision != "approve":
-                ctx.observer.note(f"{name} was not run: the user rejected it.")
-                message = _tool_message(call, DENIED_RESULT)
-                ctx.results[call_id] = message
-                return message
         ctx.observer.tool_started(name, args, call_id)
         try:
             output = TOOLS_BY_NAME[name].invoke(args)

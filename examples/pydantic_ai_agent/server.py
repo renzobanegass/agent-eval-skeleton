@@ -59,9 +59,20 @@ def result_status(content: Any) -> str:
 class ReportRun(InMemoryRun):
     """One run: drive the Pydantic AI agent to its end, pausing on deferred tools as cards."""
 
-    def __init__(self, task: str, context: dict[str, Any], agent: Agent[ReportWorld, AgentOutput]) -> None:
+    def __init__(
+        self,
+        task: str,
+        context: dict[str, Any],
+        agent: Agent[ReportWorld, AgentOutput],
+        *,
+        translate_all_messages: bool = False,
+    ) -> None:
         super().__init__(task, context)
         self.agent = agent
+        # The guard against duplicated events: each turn translates only `result.new_messages()`.
+        # `translate_all_messages=True` is the naive adapter (`all_messages()` after every turn); it
+        # exists so benchmarks/frameworks can measure what the guard prevents, not for serving.
+        self.translate_all_messages = translate_all_messages
         self.world = ReportWorld()
         self.public_state = self.world.state
         self.proposals: dict[str, ToolCallPart] = {}  # approval proposals by tool_call_id
@@ -71,7 +82,8 @@ class ReportRun(InMemoryRun):
         result = self.agent.run_sync(user_prompt(self.task, self.context), deps=self.world)
         while True:
             output = result.output
-            self._translate(result.new_messages(), output)
+            messages = result.all_messages() if self.translate_all_messages else result.new_messages()
+            self._translate(messages, output)
             if not isinstance(output, DeferredToolRequests):
                 return
             answers = self._resolve(output)
@@ -164,8 +176,12 @@ class ReportRun(InMemoryRun):
         return requests.build_results(calls={call.tool_call_id: answer})
 
 
-def make_agent(model: str | None = None) -> InMemoryAgent:
-    """The in-process `Agent` for the Pydantic AI assistant on `model` (see `build_model`)."""
+def make_agent(model: str | None = None, *, translate_all_messages: bool = False) -> InMemoryAgent:
+    """The in-process `Agent` for the Pydantic AI assistant on `model` (see `build_model`).
+
+    `translate_all_messages=True` disables the new-messages guard (see `ReportRun`); only
+    `benchmarks/frameworks` uses it.
+    """
     pydantic_agent = build_agent(build_model(model))
     model_name = model or os.environ.get("PYDANTIC_AI_MODEL") or "scripted"
     identity = {
@@ -173,7 +189,12 @@ def make_agent(model: str | None = None) -> InMemoryAgent:
         "model": model_name,
         "prompt_sha256": hashlib.sha256(INSTRUCTIONS.encode()).hexdigest(),
     }
-    return InMemoryAgent(lambda task, context: ReportRun(task, context, pydantic_agent), identity=identity)
+    return InMemoryAgent(
+        lambda task, context: ReportRun(
+            task, context, pydantic_agent, translate_all_messages=translate_all_messages
+        ),
+        identity=identity,
+    )
 
 
 def make_server(host: str = "127.0.0.1", port: int = 8766, model: str | None = None) -> AgentHTTPServer:

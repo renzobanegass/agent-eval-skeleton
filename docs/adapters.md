@@ -156,7 +156,14 @@ Three things the example settles that the sketch this replaced did not:
   side effects after the interrupt and memoises each tool execution by
   `tool_call_id`, so a replay returns the stored `ToolMessage` instead of
   running the tool and emitting its events again. The test asserts one
-  `tool_call`/`tool_result` pair per approved publish.
+  `tool_call`/`tool_result` pair per approved publish. The memo must sit
+  *after* the `interrupt()` call, never in front of it: LangGraph matches
+  `interrupt()` calls to resume values by their order inside the node, so a
+  replay that skips one hands the next card's answer to the wrong call.
+  `benchmarks/frameworks/probe_resume.py` measures both failure modes
+  (double execution without the memo, a misrouted answer with the memo in
+  the wrong place) with two interrupting calls in one turn; the findings are
+  in `docs/findings/frameworks-2026-12.md`.
 - **A checkpointer is required** (`MemorySaver` is enough for an evaluation
   server) and the kit refuses a second answer to an answered card, so a retried
   `POST .../cards/{id}` cannot resume the graph twice.

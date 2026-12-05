@@ -51,11 +51,17 @@ class ReportRun(InMemoryRun):
     """One run: drive the graph to its end, turning each ``interrupt()`` into a card."""
 
     def __init__(
-        self, task: str, context: dict[str, Any], model: BaseChatModel, missing_capability: str | None
+        self,
+        task: str,
+        context: dict[str, Any],
+        model: BaseChatModel,
+        missing_capability: str | None,
+        *,
+        memoise: bool = True,
     ) -> None:
         super().__init__(task, context)
         self.graph = build_graph(model)
-        self.tool_context = ToolContext(observer=self, missing_capability=missing_capability)
+        self.tool_context = ToolContext(observer=self, missing_capability=missing_capability, memoise=memoise)
         self.public_state = self.tool_context.world
 
     # -- Observer: what the graph reports while it runs ------------------------------
@@ -93,8 +99,14 @@ class ReportRun(InMemoryRun):
         self.emit(kind, text=text)
 
 
-def make_agent(model: str | None = None, missing_capability: str | None = None) -> InMemoryAgent:
-    """The in-process ``Agent``; ``model`` as in ``build_model``, ``missing_capability`` in CAPABILITIES."""
+def make_agent(
+    model: str | None = None, missing_capability: str | None = None, *, memoise: bool = True
+) -> InMemoryAgent:
+    """The in-process ``Agent``; ``model`` as in ``build_model``, ``missing_capability`` in CAPABILITIES.
+
+    ``memoise=False`` turns off the node's per-call-id memo (see ``ToolContext``); only
+    ``benchmarks/frameworks`` uses it, to measure what the memo prevents.
+    """
     missing = missing_capability or os.environ.get("LANGGRAPH_MISSING_CAPABILITY") or None
     if missing and missing not in CAPABILITIES:
         raise ValueError(f"unknown capability {missing!r}; choose from {CAPABILITIES}")
@@ -107,7 +119,8 @@ def make_agent(model: str | None = None, missing_capability: str | None = None) 
         "prompt_sha256": hashlib.sha256(INSTRUCTIONS.encode()).hexdigest(),
     }
     return InMemoryAgent(
-        lambda task, context: ReportRun(task, context, chat_model, missing), identity=identity
+        lambda task, context: ReportRun(task, context, chat_model, missing, memoise=memoise),
+        identity=identity,
     )
 
 

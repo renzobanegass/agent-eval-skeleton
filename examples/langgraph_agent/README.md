@@ -53,6 +53,14 @@ interrupt and memoises each tool execution by `tool_call_id` in
 instead of running the tool (and emitting its events) a second time. The test
 `test_interrupt_becomes_a_card_and_resume_runs_the_tool_once` asserts exactly
 one `tool_call`/`tool_result` pair for `publish_report` after the approval.
+The memo is checked *after* `interrupt()` is called, never instead of it:
+LangGraph pairs `interrupt()` calls with resume values by their order inside
+the node, so a replay that skipped one (because its tool already ran) would
+hand the next card's answer to the wrong call. With two interrupting calls in
+one turn that misrouted `set_report_audience(audience='approve')` before the
+fix; `benchmarks/frameworks/probe_resume.py` keeps measuring it, and
+`ToolContext(memoise=False)` exists only so that probe can show the double
+execution the memo prevents.
 
 ## Running it
 

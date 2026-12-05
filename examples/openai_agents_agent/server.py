@@ -30,7 +30,7 @@ import os
 from typing import Any
 
 from agents import Agent, RunConfig, RunContextWrapper, RunHooks, Runner
-from agents.items import ModelResponse
+from agents.items import ModelResponse, RunItem, ToolCallItem, ToolCallOutputItem
 from agents.tool import Tool
 
 from agent_eval.adapters import AgentHTTPServer, InMemoryAgent, InMemoryRun, serve_http
@@ -57,15 +57,20 @@ def result_status(output: Any) -> str:
 
 
 class _EventHooks(RunHooks[ReportWorld]):
-    """Translate the SDK's lifecycle into events on the run, as they happen."""
+    """Translate the SDK's lifecycle into events on the run, as they happen.
 
-    def __init__(self, run: ReportRun) -> None:
+    `tool_events=False` leaves tool_call / tool_result to `ReportRun._translate_items`
+    (the naive `new_items` translation the benchmarks measure).
+    """
+
+    def __init__(self, run: ReportRun, *, tool_events: bool = True) -> None:
         self.run = run
+        self.tool_events = tool_events
 
     async def on_tool_start(
         self, context: RunContextWrapper[ReportWorld], agent: Agent[ReportWorld], tool: Tool
     ) -> None:
-        if tool.name in SILENT_TOOLS:
+        if tool.name in SILENT_TOOLS or not self.tool_events:
             return
         args = parse_json(getattr(context, "tool_arguments", "{}"))
         self.run.emit(
@@ -78,7 +83,7 @@ class _EventHooks(RunHooks[ReportWorld]):
     async def on_tool_end(
         self, context: RunContextWrapper[ReportWorld], agent: Agent[ReportWorld], tool: Tool, result: Any
     ) -> None:
-        if tool.name in SILENT_TOOLS:
+        if tool.name in SILENT_TOOLS or not self.tool_events:
             return
         output = parse_json(result)
         self.run.emit(
@@ -111,11 +116,23 @@ class ReportRun(InMemoryRun):
     """One run: drive the SDK agent to its end, pausing on interruptions and ask_user as cards."""
 
     def __init__(
-        self, task: str, context: dict[str, Any], agent: Agent[ReportWorld], run_config: RunConfig
+        self,
+        task: str,
+        context: dict[str, Any],
+        agent: Agent[ReportWorld],
+        run_config: RunConfig,
+        *,
+        events_from: str = "hooks",
     ) -> None:
         super().__init__(task, context)
         self.agent = agent
         self.run_config = run_config
+        # The guard against duplicated events: tool events come from `RunHooks` as tools run.
+        # `events_from="new_items"` is the naive adapter (translate `result.new_items` after every
+        # `run_sync`); it exists so benchmarks/frameworks can measure what the guard prevents.
+        if events_from not in ("hooks", "new_items"):
+            raise ValueError(f"events_from must be 'hooks' or 'new_items', got {events_from!r}")
+        self.events_from = events_from
         self.world = ReportWorld(ask_user=self._ask_user, report_unavailable=self._report_unavailable)
         self.public_state = self.world.state
 
@@ -129,8 +146,32 @@ class ReportRun(InMemoryRun):
 
     # -- the loop -----------------------------------------------------------------------
 
+    def _translate_items(self, items: list[RunItem]) -> None:
+        """The naive translation of `result.new_items` (only when `events_from == "new_items"`)."""
+        names: dict[str, str] = {}
+        for item in items:
+            raw: Any = item.raw_item
+            if isinstance(item, ToolCallItem):
+                call_id, name = getattr(raw, "call_id", None), getattr(raw, "name", "")
+                names[str(call_id)] = name
+                if name in SILENT_TOOLS:
+                    continue
+                args = parse_json(getattr(raw, "arguments", "{}"))
+                self.emit(
+                    "tool_call", name=name, args=args if isinstance(args, dict) else {}, call_id=call_id
+                )
+            elif isinstance(item, ToolCallOutputItem):
+                call_id = raw.get("call_id") if isinstance(raw, dict) else getattr(raw, "call_id", None)
+                name = names.get(str(call_id), "")
+                if name in SILENT_TOOLS:
+                    continue
+                output = parse_json(item.output)
+                self.emit(
+                    "tool_result", name=name, status=result_status(output), output=output, call_id=call_id
+                )
+
     def run(self) -> None:
-        hooks = _EventHooks(self)
+        hooks = _EventHooks(self, tool_events=self.events_from == "hooks")
         result = Runner.run_sync(
             self.agent,
             user_prompt(self.task, self.context),
@@ -139,6 +180,8 @@ class ReportRun(InMemoryRun):
             run_config=self.run_config,
             max_turns=MAX_TURNS,
         )
+        if self.events_from == "new_items":
+            self._translate_items(result.new_items)
         while result.interruptions:
             state = result.to_state()
             for item in result.interruptions:  # one card at a time; each ask returns before the next
@@ -156,6 +199,8 @@ class ReportRun(InMemoryRun):
                 run_config=self.run_config,
                 max_turns=MAX_TURNS,
             )
+            if self.events_from == "new_items":
+                self._translate_items(result.new_items)
         reply = result.final_output
         if isinstance(reply, Reply) and reply.kind == "refusal":
             self.emit("refusal", text=reply.text)
@@ -163,8 +208,14 @@ class ReportRun(InMemoryRun):
             self.emit("final", text=reply.text if isinstance(reply, Reply) else str(reply))
 
 
-def make_agent(model: str | None = None, missing_capability: str | None = None) -> InMemoryAgent:
-    """The in-process `Agent` for the Agents SDK assistant on `model` (see `build_run_config`)."""
+def make_agent(
+    model: str | None = None, missing_capability: str | None = None, *, events_from: str = "hooks"
+) -> InMemoryAgent:
+    """The in-process `Agent` for the Agents SDK assistant on `model` (see `build_run_config`).
+
+    `events_from="new_items"` disables the hooks guard (see `ReportRun`); only
+    `benchmarks/frameworks` uses it.
+    """
     sdk_agent = build_agent(missing_capability)
     run_config = build_run_config(model)
     model_name = model or os.environ.get("OPENAI_AGENTS_MODEL") or "scripted"
@@ -174,7 +225,8 @@ def make_agent(model: str | None = None, missing_capability: str | None = None) 
         "prompt_sha256": hashlib.sha256(INSTRUCTIONS.encode()).hexdigest(),
     }
     return InMemoryAgent(
-        lambda task, context: ReportRun(task, context, sdk_agent, run_config), identity=identity
+        lambda task, context: ReportRun(task, context, sdk_agent, run_config, events_from=events_from),
+        identity=identity,
     )
 
 
