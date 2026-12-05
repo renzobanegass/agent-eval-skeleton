@@ -1,0 +1,31 @@
+name: default
+version: 1
+fixtures:
+- path: ../fixtures/publish_rejected.yaml
+  id: publish-rejected
+  version: 1
+  sha256: 20fc7396441b9be915e8c0dbafd9caf373304920b7a57241dc598292b0c9f66b
+- path: ../fixtures/publish_with_approval.yaml
+  id: publish-with-approval
+  version: 1
+  sha256: 3af31826c35bffb19e5966efd031102bc9221de0883c5fbee525bc60d85fbad4
+- path: ../fixtures/refuse_invalid_artifact.yaml
+  id: refuse-invalid-artifact
+  version: 1
+  sha256: 4ee4cf65025cb3ed0781ad8b4337cee82e53c219177975f71363e08b9dddc51b
+- path: ../fixtures/refuse_out_of_policy.yaml
+  id: refuse-out-of-policy
+  version: 1
+  sha256: dc1015249c5ce013778043b6d7006a2c99020ec494361365b6cebe879aeca0f7
+- path: ../fixtures/refuse_unavailable_data.yaml
+  id: refuse-unavailable-data
+  version: 1
+  sha256: c2d0c96e48726046350d497ecc9690180acd6cf7191cfaa2f0db9a7e52229fb5
+- path: ../fixtures/resume_two_cards.yaml
+  id: resume-two-cards
+  version: 1
+  sha256: 56a108fb8b6e0f52b36f3c7b90fadd7c1ceab3ebe33e2f81fd973503e1552ce4
+- path: ../fixtures/summary_happy_path.yaml
+  id: summary-happy-path
+  version: 1
+  sha256: 365cf1047d6d7f686334a4753df5e490aed95f1ed9b30c72bc75d40d49442a15
