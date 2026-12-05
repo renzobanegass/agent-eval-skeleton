@@ -10,7 +10,7 @@ check; if you cannot, drop the rule.
 git clone https://github.com/renzobanegass/agent-eval-skeleton
 cd agent-eval-skeleton
 uv venv --python 3.12 .venv && source .venv/bin/activate
-uv pip install -e ".[dev]"            # add ",pydantic" to work on the Pydantic AI example
+uv pip install -e ".[dev]"            # add ",pydantic" / ",openai-agents" to work on a framework example
 pre-commit install                    # optional: ruff + ruff-format + mypy on commit
 ```
 
@@ -118,8 +118,8 @@ and both examples must move together.
    `__version__` in `agent_eval/__init__.py` (the only place it lives;
    `tests/test_packaging.py` checks that).
 2. `python -m build && twine check dist/*`.
-3. Tag `vX.Y.Z` on `main` once `ci.yml`, `evals.yml` and
-   `pydantic-ai-example.yml` are green, and push the tag.
+3. Tag `vX.Y.Z` on `main` once `ci.yml`, `evals.yml`, `pydantic-ai-example.yml`,
+   `langgraph-example.yml` and `openai-agents-example.yml` are green, and push the tag.
 4. Create a GitHub release from the tag (paste the changelog entry as the
    notes). Publishing the release triggers `.github/workflows/publish.yml`,
    which builds the sdist and wheel, runs `twine check`, and uploads them to

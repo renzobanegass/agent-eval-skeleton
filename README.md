@@ -220,10 +220,9 @@ agent = InMemoryAgent(MyRun, identity={"name": "my-agent", "version": "1.0"})
 serve_http(lambda: agent, host="127.0.0.1", port=8765).serve_forever()
 ```
 
-This is a sketch; `examples/toy_agent/agent.py`, the Pydantic AI example and
-the LangGraph example are the tested versions, all built on the kit.
-[docs/adapters.md](docs/adapters.md) has the LangGraph pattern and sketches for
-the OpenAI Agents SDK and non-Python agents, labelled with how tested they are.
+This is a sketch; `examples/toy_agent/agent.py` and the Pydantic AI, LangGraph and
+OpenAI Agents SDK examples are the tested versions, all built on the kit. [docs/adapters.md](docs/adapters.md) walks through the
+framework examples and has a sketch for non-Python agents, labelled as untested.
 
 ## Fixtures
 
@@ -370,6 +369,11 @@ scripted chat model by default and `LANGGRAPH_MODEL=anthropic:claude-sonnet-5-5`
 for a real one (`pip install -e ".[dev,langgraph]"`, then
 `agent-eval run --agent examples.langgraph_agent:LangGraphAgent ...`).
 
+`examples/openai_agents_agent/` does the same on the OpenAI Agents SDK
+(`pip install -e ".[dev,openai-agents]"`, `python -m examples.openai_agents_agent --port 8767`):
+a `needs_approval` tool's interruption becomes the `approval` card and the run
+resumes from `result.to_state()`; `OPENAI_AGENTS_MODEL=gpt-5` runs it live.
+
 ## The two judges
 
 Both implement `judge(fixture, transcript) -> Verdict`, a list of named,
@@ -410,9 +414,10 @@ before they are written (credential shapes and canaries become
 the fixtures, starts the toy agent, runs `doctor`, runs the suite into
 `out/healthy`, gates it with `compare` against `baseline/report.json`, uploads
 `out/` as an artifact, and finally proves that `TOY_AGENT_BUG=unavailable_as_empty`
-makes the suite exit non-zero. `pydantic-ai-example.yml` and `langgraph-example.yml` run each framework
-example's tests, `doctor` and the suite against it on its scripted model. No secrets are
-required by any of them. To evaluate your own agent, replace the "Start the toy agent" step with
+makes the suite exit non-zero. `pydantic-ai-example.yml`, `langgraph-example.yml` and
+`openai-agents-example.yml` run each framework example's tests, `doctor` and the suite
+against it on its scripted model. No secrets are required by any of them. To evaluate
+your own agent, replace the "Start the toy agent" step with
 whatever boots your service (or switch to `--agent module:attr`), regenerate
 the baseline, and keep the rest.
 

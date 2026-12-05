@@ -23,6 +23,19 @@ minor bump may change the contract, and the changelog says exactly where.
   optional extra `langgraph` (`langgraph>=1.2.25,<2`, `langchain-core>=1.9.1,<2`),
   `tests/test_langgraph_example.py` and `.github/workflows/langgraph-example.yml`.
   `docs/adapters.md` replaces the LangGraph sketch with the tested pattern.
+- **OpenAI Agents SDK example** (`examples/openai_agents_agent/`, optional
+  extra `openai-agents`, `openai-agents>=0.26.2,<1`): the report assistant on
+  the Agents SDK through the adapter kit. A `needs_approval` tool's
+  `RunResult.interruptions` become `approval` cards, the run resumes from
+  `result.to_state()` with `state.approve()` / `state.reject()`, an `ask_user`
+  tool blocks on a `choice` or `question` card, `report_missing_capability`
+  becomes `capability_unavailable` (`OPENAI_AGENTS_MISSING_CAPABILITY=publish`),
+  a structured `Reply` output becomes `final` or `refusal`, and tool events are
+  emitted live from `RunHooks` with the SDK's `call_id`. A scripted `Model` /
+  `ModelProvider` runs the ten fixtures with no key and no network
+  (`tests/test_openai_agents_example.py`, `.github/workflows/openai-agents-example.yml`);
+  `OPENAI_AGENTS_MODEL` runs it against a real model. `docs/adapters.md` now
+  describes the tested pattern instead of the untested sketch.
 
 ## [0.3.0] — 2026-12-05
 
