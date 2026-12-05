@@ -14,6 +14,15 @@ minor bump may change the contract, and the changelog says exactly where.
 - `.github/workflows/publish.yml`: on a published GitHub release, builds the
   sdist and wheel and uploads them to PyPI through trusted publishing (OIDC,
   no stored token). `CONTRIBUTING.md` describes the one-time setup.
+- **LangGraph example** (`examples/langgraph_agent/`): a `StateGraph` report
+  assistant on the adapter kit whose `interrupt()` payloads become `approval`
+  / `choice` / `question` cards and whose `Command(resume=...)` is the card's
+  answer, with a `MemorySaver` checkpointer, a deterministic scripted chat
+  model for CI and `LANGGRAPH_MODEL` (`init_chat_model`) for a live model;
+  `LANGGRAPH_MISSING_CAPABILITY=publish` emits `capability_unavailable`. New
+  optional extra `langgraph` (`langgraph>=1.2.25,<2`, `langchain-core>=1.9.1,<2`),
+  `tests/test_langgraph_example.py` and `.github/workflows/langgraph-example.yml`.
+  `docs/adapters.md` replaces the LangGraph sketch with the tested pattern.
 
 ## [0.3.0] — 2026-12-05
 

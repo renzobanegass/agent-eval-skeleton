@@ -1,0 +1,40 @@
+name: langgraph-example
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  langgraph-example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev,langgraph]"
+      - name: Test the example end to end (scripted model, no network)
+        run: pytest -q tests/test_langgraph_example.py
+      - name: Doctor the in-process agent
+        run: python -m agent_eval doctor --agent examples.langgraph_agent:LangGraphAgent
+      - name: Start the LangGraph example agent
+        run: |
+          python -m examples.langgraph_agent --port 8767 &
+          for _ in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:8767/health >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+      - name: Run the suite with the rubric judge (no secrets needed)
+        run: python -m agent_eval run --agent-url http://127.0.0.1:8767 --fixtures fixtures/ --report out/langgraph --no-llm-judge
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: langgraph-eval-report
+          path: out/langgraph

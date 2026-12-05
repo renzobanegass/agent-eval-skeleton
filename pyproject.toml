@@ -55,6 +55,7 @@ dev = [
   "twine>=6.0",
 ]
 pydantic = ["pydantic-ai-slim[anthropic]>=2.78,<3"]
+langgraph = ["langgraph>=1.2.25,<2", "langchain-core>=1.9.1,<2"]
 
 [project.scripts]
 agent-eval = "agent_eval.cli:main"

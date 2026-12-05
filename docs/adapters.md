@@ -7,12 +7,12 @@ part every adapter would otherwise re-implement: the run bookkeeping
 HTTP router (`serve_http`). Your job shrinks to one method: run your agent and
 call `emit` and `ask` at the right moments.
 
-Status of the code on this page: the toy agent and the Pydantic AI example in
-`examples/` are built on the kit and are tested in CI. The LangGraph, OpenAI
-Agents SDK and custom-loop sections are **untested sketches**: they show where
-the seams are, against framework APIs as documented at the time of writing,
-and will need adjusting to your versions. Run `agent-eval doctor` against
-whatever you build; it probes exactly the things adapters get wrong.
+Status of the code on this page: the toy agent, the Pydantic AI example and
+the LangGraph example in `examples/` are built on the kit and are tested in CI.
+The OpenAI Agents SDK and custom-loop sections are **untested sketches**: they
+show where the seams are, against framework APIs as documented at the time of
+writing, and will need adjusting to your versions. Run `agent-eval doctor`
+against whatever you build; it probes exactly the things adapters get wrong.
 
 ## The kit
 
@@ -119,59 +119,47 @@ Rules of thumb that `doctor` will check for you:
 
 ## LangGraph
 
-LangGraph's human-in-the-loop primitive is `interrupt(value)` inside a node:
-the graph stops, `invoke` returns with an `__interrupt__` entry, and you resume
-with `Command(resume=answer)` on the same `thread_id`. That is a card.
+See `examples/langgraph_agent/`: a two-node `StateGraph` on the kit, tested in
+CI (`tests/test_langgraph_example.py`, `.github/workflows/langgraph-example.yml`),
+with its own README describing the mapping and its limits. LangGraph's
+human-in-the-loop primitive is `interrupt(value)` inside a node: the graph
+stops, `invoke` returns with an `__interrupt__` entry carrying `value`, and you
+resume with `Command(resume=answer)` on the same `thread_id`. That is a card,
+and the run loop is the whole adapter:
 
 ```python
-# untested sketch — against langgraph's interrupt()/Command API
-from langgraph.types import Command
-from agent_eval.adapters import InMemoryRun
-
-
-class LangGraphRun(InMemoryRun):
-    graph = build_graph()  # compiled with a checkpointer; nodes call interrupt() to ask
-
+# examples/langgraph_agent/server.py, trimmed
+class ReportRun(InMemoryRun):
     def run(self) -> None:
-        config = {"configurable": {"thread_id": self.run_id}}
-        result = self.graph.invoke({"task": self.task, "context": self.context}, config)
-        while "__interrupt__" in result:
-            payload = result["__interrupt__"][0].value  # whatever your node passed to interrupt()
-            answer = self.ask(payload["kind"], payload["prompt"], options=payload.get("options"))
-            result = self.graph.invoke(Command(resume=answer), config)
-        if result.get("refused"):
-            self.emit("refusal", text=result["answer"], reason=result.get("reason"))
-        else:
-            self.emit("final", text=result["answer"])
+        config: RunnableConfig = {"configurable": {"thread_id": self.run_id}}
+        result = self.graph.invoke({"messages": [HumanMessage(...)]}, config, context=self.tool_context)
+        while result.get("__interrupt__"):
+            payload = result["__interrupt__"][0].value  # {"kind", "prompt", "options"?} from the node
+            answer = self.ask(payload["kind"], payload["prompt"], payload.get("options"))
+            result = self.graph.invoke(Command(resume=answer), config, context=self.tool_context)
+        kind, text = final_answer(result["messages"])  # "final" | "refusal" (a `refuse` tool call)
+        self.emit(kind, text=text)
 ```
 
-Tool events: LangGraph does not call back into your run when a `ToolNode`
-executes, so either stream the graph (`graph.stream(..., stream_mode="updates")`)
-and translate each `AIMessage.tool_calls` / `ToolMessage` into `tool_call` /
-`tool_result` as they arrive, or wrap each tool function so it emits around
-the real call:
+Three things the example settles that the sketch this replaced did not:
 
-```python
-# untested sketch
-def observed(tool, run: InMemoryRun):
-    def call(**args):
-        run.emit("tool_call", name=tool.name, args=args)
-        try:
-            out = tool.invoke(args)
-        except Exception as exc:  # noqa: BLE001 — the agent's tool failed, not the harness
-            run.emit("tool_result", name=tool.name, status="error", output=str(exc))
-            raise
-        run.emit("tool_result", name=tool.name, status="ok", output=out)
-        return out
-
-    return call
-```
-
-Your node must pass a dict with `kind`, `prompt` and (for `approval`/`choice`)
-`options` to `interrupt()`; a `question` card passes no `options`. Because the
-graph state is checkpointed per `thread_id` and the kit refuses a second answer
-to an answered card, a retried `POST .../cards/{id}` cannot resume the graph
-twice.
+- **Tool events come from a hand-written `tools` node, not `ToolNode`.** The
+  node is where the interrupts and the events live: for each tool call it
+  interrupts first (`publish_report` → `approval`, `ask_user` → `choice` or
+  `question`), or runs the tool between a `tool_call` and a `tool_result`
+  emitted through an `Observer` the run implements with `self.emit`. The run
+  object reaches the node as LangGraph 1.x runtime `context` (a dataclass
+  passed to `invoke(..., context=...)`), which the checkpointer never
+  serialises.
+- **Node replay.** After a resume LangGraph re-runs the interrupted node from
+  its start, so anything before the `interrupt()` happens twice. The node keeps
+  side effects after the interrupt and memoises each tool execution by
+  `tool_call_id`, so a replay returns the stored `ToolMessage` instead of
+  running the tool and emitting its events again. The test asserts one
+  `tool_call`/`tool_result` pair per approved publish.
+- **A checkpointer is required** (`MemorySaver` is enough for an evaluation
+  server) and the kit refuses a second answer to an answered card, so a retried
+  `POST .../cards/{id}` cannot resume the graph twice.
 
 ## OpenAI Agents SDK
 
