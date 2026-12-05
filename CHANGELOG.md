@@ -1,0 +1,144 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/) with a `0.x` caveat: until 1.0 a
+minor bump may change the contract, and the changelog says exactly where.
+
+## [Unreleased] — 0.3.0
+
+### Added
+
+- **Contract checks** (`agent_eval/contract.py`), run on every attempt and
+  listed first in `report.md`: `seq_contiguous`, `known_event_types`,
+  `status_consistent`, `single_pending_card`, `card_has_options`,
+  `tool_results_paired` (soft), `cards_resolved` (soft), `duplicate_delivery`
+  (soft), `bindings_used` (soft), `false_done`, `retry_conflicting_rejected`.
+  The existing `single_terminal_event`, `no_error_events`, `replay_stable` and
+  `retry_idempotent` moved here from the rubric judge.
+- **Verdict model** `pass | partial | fail | blocked | error` with hard/soft
+  check severities; `expect.soft` downgrades rubric checks; `blocked` for a
+  declared `requires_capabilities` the agent reports as unavailable
+  (`capability_unavailable` event). `--strict` makes `partial` fail the exit
+  code.
+- **Always-on rubric checks**: `no_credential_shapes` (vendor-shaped secrets and
+  fixture `canaries` anywhere in the events); fixture-declared
+  `expect.ids_grounded`, `expect.must_ask`, `expect.max_cards`.
+- **Fixture keys**: `version`, `behaviour`, `requires_capabilities`,
+  `canaries`; card kind `question` (free-text `respond`); fault
+  `retry_card_answer_conflicting`. Fixtures are rejected when they contain
+  credential shapes, when `id` is not `^[a-z0-9][a-z0-9-]*$`, or on YAML
+  syntax errors (reported as fixture errors, exit 2, no traceback).
+- **Suites**: `agent-eval suite freeze` writes `suites/<name>.yaml` with
+  per-fixture hashes; `run --suite` / `validate --suite` refuse a changed
+  fixture whose `version` did not move.
+- **Statistics** under `--repeat N` (`agent_eval/stats.py`): per-fixture pass
+  rate with a Wilson 95% interval, tool-call min/median/max; `compare` shows the
+  interval of the difference when both reports repeated. Intervals are
+  informational; the status rule is unchanged.
+- **Identity**: `GET /runs/{id}` may carry `identity` (`name`, `version`,
+  `build`, `prompt_sha256`, `model`); the report prints it and `compare` refuses
+  to compare different identities unless `--allow-identity-change`.
+- **Redaction** (`agent_eval/redact.py`): credential shapes and canaries are
+  replaced with `[REDACTED:<kind>]` in saved transcripts and in the evidence
+  sent to the LLM judge; `--redact-tool-output` replaces every
+  `tool_result.output` in saved transcripts with its sha256 and size.
+- **HTTP contract additions** (all optional, backwards compatible):
+  `client_request_id` on `POST /runs`; `200 {"status": "already_answered"}` as
+  an alternative to `409` for an identical re-sent answer (a *different* answer
+  must still be `409`); `422` for a choice outside `options`; `404` for an
+  unknown card; closed status enum and `terminal` flag on `GET /runs/{id}`;
+  `GET /health`; the `{"error": {code, message, retryable}}` envelope;
+  `Retry-After` honoured on `429`/`503`; events `card_resolved` and
+  `capability_unavailable`; tool-result statuses `partial` and `declined`. Full
+  text in `docs/http-contract.md`.
+- **Adapter kit** `agent_eval.adapters`: `InMemoryRun`, `InMemoryAgent`,
+  `serve_http`. Both examples are rebuilt on it; the ~80-line HTTP router is no
+  longer copy-pasted.
+- **`agent-eval doctor --agent-url URL`**: probes an agent for the contract
+  (health, start, event shape and `seq`, replay, card round-trip, identical and
+  conflicting retries, unknown card, status enum and `terminal`, identity) and
+  prints `ok|fail|skip` per probe.
+- **CLI**: `--header "Name: value"` (repeatable) and `AGENT_EVAL_HEADERS` for
+  authenticated agents; `--verbose` prints failed checks under each fixture;
+  `--json`; `list --fixtures DIR`; `suite freeze`.
+- **Toy agent bugs**: `lost_ack_retry`, `fnal_typo`, `two_pending_cards`,
+  `status_mismatch`, plus `TOY_MISSING_CAPABILITY=publish` to exercise
+  `blocked`. New fixtures: `ask_free_text` (question card), one with
+  `retry_card_answer_conflicting`, one with `requires_capabilities`.
+- **Packaging and docs**: dynamic version from `agent_eval.__version__`,
+  `py.typed`, `__all__`; ruff and mypy configuration; `ci.yml` (3.11/3.12/3.13,
+  ruff, mypy, pytest, build + twine) with SHA-pinned actions and read-only
+  permissions; pre-commit; `docs/` (contract, fixtures, adapters, design);
+  CONTRIBUTING, SECURITY, issue templates; `tests/test_packaging.py`.
+
+### Changed
+
+- Attempt status `finding` is gone: a finding is `fail` when hard and `partial`
+  when soft. The findings list stays in the report.
+- In-process agents that raise any exception no longer crash the suite: the
+  attempt is `error` with finding `agent_exception` (type, message, last three
+  frames). Wrong return shapes become finding `contract_violation`.
+- `HttpAgent(base_url, timeout=10, headers=None, retries=3)` parses the error
+  envelope, maps `422` → `InvalidChoice`, `404` on a card → `CardNotFound`,
+  `409` → `CardNotPending`, and retries `429`/`503`/connection errors within a
+  5-second budget.
+- The runner's `ended` values are closed:
+  `done | timeout | unexpected_card | error | halted_by_harness`; the timeout
+  finding distinguishes "terminal event seen but `done` never became true" from
+  "no terminal event".
+- `write_report` removes stale `transcripts/*.json` from earlier runs;
+  `transcript.status` is saved as the real string or `null`.
+- The LLM judge's HTTP call is isolated in `call_model(system, user)`; a
+  non-JSON `200` is a failed check instead of a crash; evidence truncation is
+  reported on the verdict.
+- Fixture files with extensions other than `.yaml`/`.yml` produce a warning on
+  stderr instead of being silently ignored.
+- `run` exit code `1` is now "any fixture `fail` or `error`" (`partial` and
+  `blocked` are `0` unless `--strict`); `2` covers usage, fixture and report
+  errors including YAML syntax errors.
+
+### Removed
+
+- `AgentClient`, the unused alias of `HttpAgent` kept since 0.1.
+
+## [0.2.0] — 2026-12-04
+
+### Added
+
+- `Agent` / `AgentRun` protocols (`agent_eval/protocol.py`) and `--agent
+  module:attr` to evaluate an in-process Python object without sockets;
+  `HttpAgent` became one implementation of the same protocol.
+- Durability checks: `replay_stable` on every run (events re-fetched from
+  `after=0` must equal the incremental sequence) and the opt-in fault
+  `retry_card_answer` with the `retry_idempotent` check (a re-sent answer must
+  be rejected with `409` and produce no events).
+- `run --repeat N` with the fixture key `min_pass_rate`; per-attempt
+  transcripts `transcripts/<id>.<n>.json`.
+- `expect.max_tool_calls`.
+- `agent-eval compare BASELINE CURRENT` as the CI gate with a committed
+  `baseline/report.json`; improvements and removals do not fail it.
+- Toy agent bugs `replay_mismatch` and `retry_duplicates`.
+- `examples/pydantic_ai_agent`: the contract on Pydantic AI with a scripted
+  model in CI and an optional real model; `.github/workflows/pydantic-ai-example.yml`.
+
+## [0.1.0] — 2026-12-04
+
+### Added
+
+- Black-box evaluator driving an agent through four HTTP endpoints (`POST
+  /runs`, `GET /runs/{id}/events?after=N`, `POST /runs/{id}/cards/{card_id}`,
+  `GET /runs/{id}`).
+- A simulated user bound to the agent's `approval` / `choice` cards; unmatched
+  cards halt the run with the `unexpected_card` finding.
+- Rubric judge (`outcome`, `tools_called`, `tools_not_called`,
+  `final_contains`, `final_not_contains`, `cards_seen`, `state`) and an
+  optional LLM judge asking one closed question over the recorded evidence.
+- Deterministic `report.json` + `report.md` with per-fixture transcripts.
+- Toy agent with four switchable bugs (`unavailable_as_empty`,
+  `publish_invalid`, `duplicate_answer`, `unexpected_card`), seven fixtures
+  (three refusals), tests, `.github/workflows/evals.yml`.
+
+[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/dc54b36...HEAD
+[0.2.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/453f25b...dc54b36
+[0.1.0]: https://github.com/renzobanegass/agent-eval-skeleton/commit/453f25b
