@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import tarfile
@@ -56,3 +57,15 @@ def test_sdist_and_wheel_carry_fixtures_tests_and_type_marker(tmp_path: Path) ->
 
     with zipfile.ZipFile(wheel) as whl:
         assert "agent_eval/py.typed" in whl.namelist()
+
+
+def test_readme_line_count_claim_is_roughly_true() -> None:
+    """The README states the size of agent_eval/; keep the number within 20% of reality."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    match = re.search(r"about ([\d,]+) lines of typed\s+Python", readme)
+    assert match, "README should say 'about N lines of typed Python'"
+    claimed = int(match.group(1).replace(",", ""))
+    actual = sum(len(p.read_text(encoding="utf-8").splitlines()) for p in (ROOT / "agent_eval").rglob("*.py"))
+    assert abs(claimed - actual) <= 0.2 * actual, (
+        f"README says about {claimed} lines but agent_eval/ has {actual}; update the sentence"
+    )
