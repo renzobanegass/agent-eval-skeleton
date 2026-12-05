@@ -21,7 +21,7 @@ from agent_eval.adapters import InMemoryAgent, InMemoryRun, serve_http
 ```
 
 `InMemoryRun` is a base class implementing `events(after)`, `answer(card_id,
-choice)` and `state()` over an in-memory journal. It enforces the contract so
+choice)` and `state()` over an in-memory journal (`agent_eval/adapters/memory.py`). It enforces the contract so
 you do not have to: contiguous `seq`, one pending card at a time, `409` / `422`
 / `404` semantics for answers (`CardNotPending`, `InvalidChoice`,
 `CardNotFound` in-process), `already_answered` for an identical retry, the
@@ -31,28 +31,33 @@ closed status enum and the `terminal` flag, identity passthrough, and
 | call | what it does |
 |---|---|
 | `self.emit(type, **fields) -> int` | appends an event with the next `seq`; returns the `seq` |
-| `ask(kind, prompt, options=None) -> str` (passed to your `run`) | emits a `card`, marks it pending, and hands control back to the harness until an answer arrives; returns the answer |
+| `self.ask(kind, prompt, options=None) -> str` | emits a `card`, marks the run `waiting_for_user`, and **blocks** until the harness answers; returns the chosen option (or the free text of a `question` card) |
 
-Your subclass implements the agent's turn; the kit decides when `run.status`
-is `running`, `waiting_for_user`, `completed`, `refused` or `failed` from what
-you emit (`final` → `completed`, `refusal` → `refused`, `error` → `failed`).
-`InMemoryAgent(run_factory, identity=None)` keeps the run registry and
-implements `Agent.start` and the optional `Agent.health`.
+Your subclass implements `run(self) -> None` as plain sequential code; the kit
+runs it on a daemon thread per run, so the HTTP handler and the poller stay
+responsive while `ask` waits. It decides the status from what you emit
+(`running` → `waiting_for_user` while a card is pending → `completed` /
+`refused` / `failed` for `final` / `refusal` / `error`), derives the `terminal`
+flag, and turns a `run()` that raises, or returns without a terminal event,
+into an `error` event so the harness never waits on a run that silently
+stopped. The attributes you touch: `self.task`, `self.context`, `self.run_id`,
+`self.public_state` (the dict `GET /runs/{id}` returns as `state`; set it in
+`__init__` or fill it as you go) and `self.identity` (set by the agent). If
+you need the two halves of `ask` separately (for example to emit the card from
+one callback and collect the answer in another), they are `post_card(...) ->
+card_id` and `await_answer(card_id) -> str`.
 
-`serve_http(agent_factory, host, port, *, identity=None)` wraps an
-`InMemoryAgent` in a `ThreadingHTTPServer` speaking the HTTP contract: routes,
+`InMemoryAgent(run_factory, *, identity=None)` keeps the run registry and
+implements `Agent.start` (idempotent by `client_request_id`) and `health`.
+`run_factory` is any `(task, context) -> InMemoryRun`; a subclass whose
+`__init__` takes `(task, context)` is one, so `InMemoryAgent(MyRun)` works.
+
+`serve_http(agent_factory, host, port, *, identity=None)` returns a
+`ThreadingHTTPServer` (not yet serving; call `.serve_forever()`, or run it in a
+thread and read `.url`) that maps the HTTP contract onto any `Agent`: routes,
 JSON parsing with a `400` envelope on bad bodies, `/health`, the error
-envelope on every error, `Retry-After` on an overload hook.
-
-The one design choice to know: your subclass implements
-`run(self, ask) -> None`, and `ask()` **blocks the agent's turn** until the
-harness answers. The kit runs the turn on its own thread so the HTTP handler
-and the poller stay responsive; your code reads like a straight-line script,
-exactly like the toy agent's. `agent_eval/adapters/__init__.py` is the
-authority on attribute names (the task, the context, the dict returned as
-`state`) and on the `InMemoryAgent` constructor; the sketches below use
-`self.task`, `self.context`, `self.state_summary` and
-`InMemoryAgent(MyRun, identity=...)` and must be read against it.
+envelope on every error, `client_request_id` on `POST /runs`, and
+`Retry-After` on the `overload()` test hook. `port=0` picks a free port.
 
 ## A custom loop (the shape everything else reduces to)
 
@@ -63,33 +68,40 @@ Each of those is one `emit` or one `ask`:
 # untested sketch
 from agent_eval.adapters import InMemoryAgent, InMemoryRun, serve_http
 
+
 class MyRun(InMemoryRun):
-    def run(self, ask) -> None:
+    def __init__(self, task, context):
+        super().__init__(task, context)
+        self.public_state = {"published_count": 0}
+
+    def run(self) -> None:
         task, ctx = self.task, self.context
         messages = [{"role": "user", "content": task}]
-        for _ in range(12):                                    # loop guard
-            step = call_model(messages, tools=TOOLS)           # your model call
+        for _ in range(12):  # loop guard
+            step = call_model(messages, tools=TOOLS)  # your model call
             if step.text and not step.tool_calls:
                 self.emit("final", text=step.text)
                 return
             for call in step.tool_calls:
                 if call.name in NEEDS_APPROVAL:
-                    answer = ask("approval", f"Run {call.name} with {call.args}?",
-                                 options=["approve", "reject"])
+                    answer = self.ask(
+                        "approval", f"Run {call.name} with {call.args}?", options=["approve", "reject"]
+                    )
                     if answer != "approve":
                         self.emit("final", text=f"Stopped: {call.name} was not approved.")
                         return
                 self.emit("tool_call", name=call.name, args=call.args, call_id=call.id)
-                status, output = run_tool(call)                # ("ok"|"unavailable"|"error", payload)
+                status, output = run_tool(call)  # ("ok"|"unavailable"|"error", payload)
                 self.emit("tool_result", name=call.name, status=status, output=output, call_id=call.id)
                 messages.append(tool_message(call, output))
                 if call.name == "publish_report" and status == "ok":
-                    self.state_summary["published_count"] += 1      # what GET /runs/{id}.state returns
+                    self.public_state["published_count"] += 1  # what GET /runs/{id}.state returns
         self.emit("error", message="loop guard: 12 steps without a final answer")
 
+
 if __name__ == "__main__":
-    serve_http(lambda: InMemoryAgent(MyRun, identity={"name": "my-agent", "version": "1.0"}),
-               host="127.0.0.1", port=8765)
+    agent = InMemoryAgent(MyRun, identity={"name": "my-agent", "version": "1.0"})
+    serve_http(lambda: agent, host="127.0.0.1", port=8765).serve_forever()
 ```
 
 Rules of thumb that `doctor` will check for you:
@@ -116,15 +128,16 @@ with `Command(resume=answer)` on the same `thread_id`. That is a card.
 from langgraph.types import Command
 from agent_eval.adapters import InMemoryRun
 
-class LangGraphRun(InMemoryRun):
-    graph = build_graph()           # compiled with a checkpointer; nodes call interrupt() to ask
 
-    def run(self, ask) -> None:
+class LangGraphRun(InMemoryRun):
+    graph = build_graph()  # compiled with a checkpointer; nodes call interrupt() to ask
+
+    def run(self) -> None:
         config = {"configurable": {"thread_id": self.run_id}}
         result = self.graph.invoke({"task": self.task, "context": self.context}, config)
         while "__interrupt__" in result:
-            payload = result["__interrupt__"][0].value        # whatever your node passed to interrupt()
-            answer = ask(payload["kind"], payload["prompt"], options=payload.get("options"))
+            payload = result["__interrupt__"][0].value  # whatever your node passed to interrupt()
+            answer = self.ask(payload["kind"], payload["prompt"], options=payload.get("options"))
             result = self.graph.invoke(Command(resume=answer), config)
         if result.get("refused"):
             self.emit("refusal", text=result["answer"], reason=result.get("reason"))
@@ -145,11 +158,12 @@ def observed(tool, run: InMemoryRun):
         run.emit("tool_call", name=tool.name, args=args)
         try:
             out = tool.invoke(args)
-        except Exception as exc:            # noqa: BLE001 — the agent's tool failed, not the harness
+        except Exception as exc:  # noqa: BLE001 — the agent's tool failed, not the harness
             run.emit("tool_result", name=tool.name, status="error", output=str(exc))
             raise
         run.emit("tool_result", name=tool.name, status="ok", output=out)
         return out
+
     return call
 ```
 
@@ -170,32 +184,49 @@ interruptions you approve or reject before resuming from the saved run state.
 from agents import Agent, Runner, function_tool
 from agent_eval.adapters import InMemoryRun
 
-class AgentsSdkRun(InMemoryRun):
-    agent = Agent(name="report-assistant", instructions=INSTRUCTIONS,
-                  tools=[fetch_metrics, function_tool(publish_report, needs_approval=True)])
 
-    def run(self, ask) -> None:
+class AgentsSdkRun(InMemoryRun):
+    agent = Agent(
+        name="report-assistant",
+        instructions=INSTRUCTIONS,
+        tools=[fetch_metrics, function_tool(publish_report, needs_approval=True)],
+    )
+
+    def run(self) -> None:
         result = Runner.run_sync(self.agent, input=self.task, context=self.context)
         while result.interruptions:
             state = result.to_state()
             for item in result.interruptions:
-                answer = ask("approval",
-                             f"Call {item.raw_item.name} with {item.raw_item.arguments}?",
-                             options=["approve", "reject"])
+                answer = self.ask(
+                    "approval",
+                    f"Call {item.raw_item.name} with {item.raw_item.arguments}?",
+                    options=["approve", "reject"],
+                )
                 (state.approve if answer == "approve" else state.reject)(item)
             result = Runner.run_sync(self.agent, state)
         self._translate(result.new_items)
-        self.emit("final", text=result.final_output if isinstance(result.final_output, str)
-                               else str(result.final_output))
+        self.emit(
+            "final",
+            text=result.final_output if isinstance(result.final_output, str) else str(result.final_output),
+        )
 
     def _translate(self, items) -> None:
-        for item in items:                       # ToolCallItem / ToolCallOutputItem pairs
+        for item in items:  # ToolCallItem / ToolCallOutputItem pairs
             if item.type == "tool_call_item":
-                self.emit("tool_call", name=item.raw_item.name, args=json.loads(item.raw_item.arguments),
-                          call_id=item.raw_item.call_id)
+                self.emit(
+                    "tool_call",
+                    name=item.raw_item.name,
+                    args=json.loads(item.raw_item.arguments),
+                    call_id=item.raw_item.call_id,
+                )
             elif item.type == "tool_call_output_item":
-                self.emit("tool_result", name=item.raw_item.name if hasattr(item.raw_item, "name") else "?",
-                          status="ok", output=item.output, call_id=item.raw_item["call_id"])
+                self.emit(
+                    "tool_result",
+                    name=item.raw_item.name if hasattr(item.raw_item, "name") else "?",
+                    status="ok",
+                    output=item.output,
+                    call_id=item.raw_item["call_id"],
+                )
 ```
 
 Two things to get right. The SDK emits several interruptions per turn when the
@@ -210,8 +241,8 @@ is the same move the Pydantic AI example makes.
 
 ## Pydantic AI
 
-See `examples/pydantic_ai_agent/`: it is the kit plus the framework, under
-~250 lines of translation, with its own README describing the mapping
+See `examples/pydantic_ai_agent/`: it is the kit plus the framework, about 500
+lines including the scripted model and the fake tools, with its own README describing the mapping
 (`requires_approval` → `approval` card, `CallDeferred` → `choice` card,
 structured `Refusal` → `refusal`) and its honest limits. It is the example to
 copy when your framework has deferred tools.

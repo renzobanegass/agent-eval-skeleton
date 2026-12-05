@@ -19,8 +19,10 @@ minor bump may change the contract, and the changelog says exactly where.
 - **Verdict model** `pass | partial | fail | blocked | error` with hard/soft
   check severities; `expect.soft` downgrades rubric checks; `blocked` for a
   declared `requires_capabilities` the agent reports as unavailable
-  (`capability_unavailable` event). `--strict` makes `partial` fail the exit
-  code.
+  (`capability_unavailable` event). Findings weigh by kind: `duplicate_delivery`
+  is soft, `unexpected_card` / `answer_rejected` / `timeout` are hard,
+  `agent_error` / `contract_violation` / `agent_exception` make the attempt
+  `error`. `--strict` makes `partial` fail the exit code.
 - **Always-on rubric checks**: `no_credential_shapes` (vendor-shaped secrets and
   fixture `canaries` anywhere in the events); fixture-declared
   `expect.ids_grounded`, `expect.must_ask`, `expect.max_cards`.
@@ -55,10 +57,12 @@ minor bump may change the contract, and the changelog says exactly where.
 - **Adapter kit** `agent_eval.adapters`: `InMemoryRun`, `InMemoryAgent`,
   `serve_http`. Both examples are rebuilt on it; the ~80-line HTTP router is no
   longer copy-pasted.
-- **`agent-eval doctor --agent-url URL`**: probes an agent for the contract
-  (health, start, event shape and `seq`, replay, card round-trip, identical and
-  conflicting retries, unknown card, status enum and `terminal`, identity) and
-  prints `ok|fail|skip` per probe.
+- **`agent-eval doctor --agent-url URL | --agent MODULE:ATTR`**
+  (`agent_eval.doctor.run_doctor`): probes an agent for the contract (health,
+  start, event shape and `seq`, one pending card, `422` on an invalid choice,
+  card round-trip, terminal event, identical and conflicting retries, unknown
+  card, replay, status enum and `terminal`, identity, idempotent
+  `client_request_id` start) and prints `ok|fail|skip` per probe.
 - **CLI**: `--header "Name: value"` (repeatable) and `AGENT_EVAL_HEADERS` for
   authenticated agents; `--verbose` prints failed checks under each fixture;
   `--json`; `list --fixtures DIR`; `suite freeze`.
@@ -66,11 +70,18 @@ minor bump may change the contract, and the changelog says exactly where.
   `status_mismatch`, plus `TOY_MISSING_CAPABILITY=publish` to exercise
   `blocked`. New fixtures: `ask_free_text` (question card), one with
   `retry_card_answer_conflicting`, one with `requires_capabilities`.
+- **In-process protocol**: `InvalidChoice` (422) and `CardNotFound` (404)
+  next to `CardNotPending` (409); optional `Agent.health()`; the closed
+  vocabularies (`EVENT_TYPES`, `CARD_KINDS`, `RUN_STATUSES`, ...) live in
+  `agent_eval/protocol.py`.
 - **Packaging and docs**: dynamic version from `agent_eval.__version__`,
-  `py.typed`, `__all__`; ruff and mypy configuration; `ci.yml` (3.11/3.12/3.13,
-  ruff, mypy, pytest, build + twine) with SHA-pinned actions and read-only
-  permissions; pre-commit; `docs/` (contract, fixtures, adapters, design);
-  CONTRIBUTING, SECURITY, issue templates; `tests/test_packaging.py`.
+  `py.typed`, `__all__` (now also `InvalidChoice`, `CardNotFound`,
+  `contract_checks`, `InMemoryRun`, `InMemoryAgent`, `serve_http`,
+  `run_doctor`); ruff (format + lint, Google docstrings) and `mypy --strict`
+  configuration; `ci.yml` (3.11/3.12/3.13, ruff, mypy, pytest, build + twine)
+  with SHA-pinned actions and read-only permissions; pre-commit; `docs/`
+  (contract, fixtures, adapters, design); CONTRIBUTING, SECURITY, issue
+  templates; `tests/test_packaging.py`.
 
 ### Changed
 
@@ -92,8 +103,9 @@ minor bump may change the contract, and the changelog says exactly where.
 - The LLM judge's HTTP call is isolated in `call_model(system, user)`; a
   non-JSON `200` is a failed check instead of a crash; evidence truncation is
   reported on the verdict.
-- Fixture files with extensions other than `.yaml`/`.yml` produce a warning on
-  stderr instead of being silently ignored.
+- Files in the fixtures directory that look like fixtures but are not loaded
+  (`.json`, or a wrongly cased `.YAML`) are named on stderr instead of being
+  silently ignored.
 - `run` exit code `1` is now "any fixture `fail` or `error`" (`partial` and
   `blocked` are `0` unless `--strict`); `2` covers usage, fixture and report
   errors including YAML syntax errors.

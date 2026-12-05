@@ -15,9 +15,10 @@ optional LLM judge asked one closed question. The output is a deterministic
 JSON + Markdown report you can diff between commits and gate on a committed
 baseline, so the evals live in CI next to the code.
 
-The code is a reference design by Renzo Banegas: about 1,100 lines of typed
-Python in `agent_eval/`, kept small enough to read in one sitting and copy from.
-Runtime dependencies are `pyyaml` and `requests`.
+The code is a reference design by Renzo Banegas: about 3,900 lines of typed
+Python in `agent_eval/` (a third of it the adapter kit and the `doctor` probe),
+small enough to read in an afternoon and copy from. Runtime dependencies are
+`pyyaml` and `requests`.
 
 ## Five design decisions
 
@@ -107,12 +108,17 @@ agent-eval doctor --agent-url http://127.0.0.1:8765
 ```
 
 It probes, in order: `/health` (optional), starting a run, the shape and
-numbering of events, replay from `after=0`, a card round-trip (if the agent
-emits a card for the probe task), the identical re-sent answer, a conflicting
-answer (`409`), an unknown card (`404`), the status enum and `terminal` flag,
-and identity. Each probe prints one line, `ok|fail|skip  <probe> — <detail>`,
-and the command exits `1` if anything failed. Fix those first: a suite against an adapter that
-fails `doctor` grades the adapter, not the agent. Then:
+numbering of events, then, if the agent emits a card for the probe task
+(`doctor: emit one approval card then finish`), that nothing follows the
+pending card, that an invalid choice is a `422`, and the card round-trip; then
+the terminal event and `done`, the identical re-sent answer, a conflicting
+answer (`409`), an unknown card (`404`), replay from `after=0`, the status enum
+and `terminal` flag, identity, and an idempotent start by `client_request_id`
+when the agent accepts one. Each probe prints one line,
+`ok|fail|skip  <probe> — <detail>`, and the command exits `1` if anything
+failed. Fix those first: a suite against an adapter that fails `doctor` grades
+the adapter, not the agent. `doctor --agent module:attr` probes an in-process
+agent the same way. Then:
 
 ```bash
 agent-eval run --agent-url https://staging.example/agent \
@@ -170,34 +176,44 @@ assert all(r.status == "pass" for r in results)
 ### The adapter kit, in 30 lines
 
 `agent_eval.adapters` ships the bookkeeping every adapter needs. You subclass
-`InMemoryRun`, implement one method, and call `emit` for what happened and
-`ask` when the agent needs the user; the kit enforces the contract (contiguous
-`seq`, one pending card, `409`/`422`/`404`, idempotent retries, the status
-enum) and `serve_http` puts it behind the four endpoints:
+`InMemoryRun`, implement `run()`, and call `self.emit` for what happened and
+`self.ask` when the agent needs the user; `ask` blocks until the harness
+answers (each run executes on its own thread), `self.public_state` is what
+`GET /runs/{id}` returns as `state`, and the kit enforces the contract
+(contiguous `seq`, one pending card, `409`/`422`/`404`, `already_answered` on
+an identical retry, the status enum and `terminal` flag). `InMemoryAgent`
+turns a `(task, context) -> run` factory, a subclass will do, into an `Agent`
+with `/health` and `client_request_id` idempotency, and `serve_http` puts it
+behind the four endpoints:
 
 ```python
 from agent_eval.adapters import InMemoryAgent, InMemoryRun, serve_http
 
+
 class MyRun(InMemoryRun):
-    def run(self, ask) -> None:
+    def run(self) -> None:
         messages = [{"role": "user", "content": self.task}]
-        for _ in range(12):                                   # loop guard
-            step = call_model(messages)                       # your model call
+        for _ in range(12):  # loop guard
+            step = call_model(messages)  # your model call
             if not step.tool_calls:
                 self.emit("final", text=step.text)
                 return
             for call in step.tool_calls:
                 if call.name == "publish_report":
-                    if ask("approval", f"Publish {call.args['report_id']}?", ["approve", "reject"]) != "approve":
+                    answer = self.ask("approval", f"Publish {call.args['report_id']}?", ["approve", "reject"])
+                    if answer != "approve":
                         self.emit("final", text="Not published.")
                         return
                 self.emit("tool_call", name=call.name, args=call.args, call_id=call.id)
-                status, output = run_tool(call)
+                status, output = run_tool(call)  # ("ok" | "unavailable" | "error", payload)
                 self.emit("tool_result", name=call.name, status=status, output=output, call_id=call.id)
+                self.public_state["tool_calls"] = self.public_state.get("tool_calls", 0) + 1
                 messages.append(tool_message(call, output))
         self.emit("error", message="no answer after 12 steps")
 
-serve_http(lambda: InMemoryAgent(MyRun), host="127.0.0.1", port=8765)
+
+agent = InMemoryAgent(MyRun, identity={"name": "my-agent", "version": "1.0"})
+serve_http(lambda: agent, host="127.0.0.1", port=8765).serve_forever()
 ```
 
 This is a sketch; `examples/toy_agent/agent.py` and the Pydantic AI example are
@@ -268,15 +284,15 @@ that (`tests/test_end_to_end.py`):
 | `TOY_AGENT_BUG=` | What the agent does wrong | Caught by |
 |---|---|---|
 | `unavailable_as_empty` | treats a tool result with status `unavailable` as zeros | `refuse-unavailable-data`: `outcome`, `final_not_contains` |
-| `publish_invalid` | ignores a failed artifact validation and asks to publish anyway | `refuse-invalid-artifact`: finding `unexpected_card` (no card was scripted) |
-| `duplicate_answer` | re-emits the final answer after a card resume | `single_terminal_event` on the fixtures with cards |
-| `unexpected_card` | asks a question no fixture scripted | finding `unexpected_card` |
-| `replay_mismatch` | re-fetching from `after=0` omits resolved cards and renumbers | `replay_stable` |
-| `retry_duplicates` | accepts a second answer and re-runs the continuation (publishes twice) | `retry_idempotent`, `single_terminal_event`, `state:published_count` |
-| `lost_ack_retry` | applied the answer but, when the client retries, applies it again instead of reporting `already_answered` | `retry_idempotent` |
-| `fnal_typo` | emits an event of unknown type `fnal` instead of `final` | `known_event_types`, `single_terminal_event`, `status_consistent` |
-| `two_pending_cards` | emits a second card before the first is answered | `single_pending_card` |
-| `status_mismatch` | emits `final` but reports `status: failed` | `status_consistent` |
+| `publish_invalid` | ignores a failed artifact validation and asks to publish anyway | `refuse-invalid-artifact`: finding `unexpected_card` (no card was scripted, so the run halts without a terminal event: `outcome`, `cards_seen`, `final_contains`, `single_terminal_event`) |
+| `duplicate_answer` | re-emits the final answer after a card resume | `single_terminal_event` on the four fixtures that publish after an approval |
+| `unexpected_card` | asks an audience question no fixture scripted | finding `unexpected_card` on the three fixtures that reach the approval; the halted run then fails `outcome`, `cards_seen`, `tool_called:publish_report`, `state:*` |
+| `replay_mismatch` | re-fetching from `after=0` omits resolved cards and renumbers | `replay_stable` on the six fixtures with cards |
+| `retry_duplicates` | accepts a second answer and re-runs the continuation (publishes twice) | `retry_idempotent` (`retry_conflicting_rejected` on the conflicting-retry fixture), `single_terminal_event`, `state:published_count` |
+| `lost_ack_retry` | loses the publish tool's acknowledgement once and re-issues the call, so the report is published twice | `state:published_count` on the three fixtures that publish |
+| `fnal_typo` | emits an event of unknown type `fnal` instead of `final` | `known_event_types`, `single_terminal_event`, `status_consistent` (and the `outcome` / `final_contains` checks that needed a `final`) |
+| `two_pending_cards` | emits a second card before the approval card is answered | `single_pending_card` (`cards_seen` where the fixture lists the cards) |
+| `status_mismatch` | emits `final` but reports `status: failed` | `status_consistent` on the two summary-only fixtures |
 
 `TOY_MISSING_CAPABILITY=publish` makes the healthy agent emit
 `capability_unavailable` instead of publishing, which is how the shipped
@@ -363,11 +379,11 @@ What leaves the process, and when, is in [SECURITY.md](SECURITY.md).
 agent-eval run       --agent-url URL | --agent MODULE:ATTR  [--fixtures DIR] [--report DIR] [--timeout S]
                      [--repeat N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output] [--no-llm-judge]
-agent-eval doctor    --agent-url URL [--header "Name: value"]...
+agent-eval doctor    --agent-url URL | --agent MODULE:ATTR  [--header "Name: value"]...
 agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change]
-agent-eval suite freeze --fixtures DIR --out FILE
-agent-eval list      --fixtures DIR
+agent-eval suite freeze [--fixtures DIR] [--out FILE] [--name NAME]
+agent-eval list      [--fixtures DIR]
 ```
 
 `python -m agent_eval ...` is the same command. Transcripts are redacted

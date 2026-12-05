@@ -22,7 +22,7 @@ Plain `python -m venv .venv && pip install -e ".[dev]"` works too. Python 3.11,
 ```bash
 ruff check .                      # lint; `ruff format .` formats
 mypy --strict agent_eval          # the library is typed strictly; examples/tests are not checked
-pytest -q                         # ~60 tests, about 20 s; -m "not slow" skips the build test
+pytest -q                         # ~200 tests, about 40 s; -m "not slow" skips the build test
 python -m build && twine check dist/*
 ```
 
@@ -65,10 +65,11 @@ exactly the fixtures it should.
 1. Add the name to `BUGS` and the one-line description in the module
    docstring.
 2. Implement it with a `bug == "..."` branch; keep the healthy path untouched.
-3. Add the expected `{fixture_id: status}` map to `BUG_EXPECTATIONS` in
-   `tests/test_end_to_end.py`. `test_every_toy_bug_has_an_expectation` fails
-   until you do; `test_each_bug_is_caught_in_process` fails if the bug trips
-   anything else.
+3. Add the expected `{fixture_id: {failed check names, "finding:<kind>"}}`
+   map to `BUG_EXPECTATIONS` in `tests/test_end_to_end.py`.
+   `test_every_toy_bug_has_an_expectation` fails until you do;
+   `test_each_bug_trips_exactly_its_fixtures_in_process` fails if the bug
+   trips anything else.
 4. Add the row to the README's bug table.
 
 A bug that no fixture catches is a finding about the suite: add the fixture or
