@@ -21,14 +21,10 @@ from typing import Any, Protocol
 
 import requests
 
+from agent_eval.contract import contract_checks
 from agent_eval.fixtures import Fixture
 from agent_eval.redact import find_canaries, find_credentials
 from agent_eval.transcript import TERMINAL_EVENT_TYPES, TRUNCATION_MARK, Transcript, as_text
-
-try:  # the contract checks live in agent_eval.contract; without it, the four legacy checks run here
-    from agent_eval.contract import contract_checks as _contract_checks  # type: ignore[import-not-found,unused-ignore]
-except ImportError:  # pragma: no cover - exercised only before the contract module lands
-    _contract_checks = None
 
 HARD, SOFT = "hard", "soft"
 _ID_TRAILING = ".,;:)]*_`'\""
@@ -36,6 +32,8 @@ _ID_TRAILING = ".,;:)]*_`'\""
 
 @dataclass(frozen=True)
 class Check:
+    """One named, explained assertion; `severity` is "hard" or "soft"."""
+
     name: str
     passed: bool
     detail: str
@@ -44,6 +42,8 @@ class Check:
 
 @dataclass
 class Verdict:
+    """What one judge concluded about one transcript."""
+
     judge: str
     passed: bool
     checks: list[Check] = field(default_factory=list)
@@ -52,13 +52,18 @@ class Verdict:
     blocked_by: list[str] = field(default_factory=list)  # required capabilities the agent declared missing
 
     def failed(self, severity: str | None = None) -> list[Check]:
+        """The checks that did not pass, optionally only those of one severity."""
         return [c for c in self.checks if not c.passed and (severity is None or c.severity == severity)]
 
 
 class Judge(Protocol):
+    """Anything that grades a transcript against a fixture."""
+
     name: str
 
-    def judge(self, fixture: Fixture, transcript: Transcript) -> Verdict: ...
+    def judge(self, fixture: Fixture, transcript: Transcript) -> Verdict:
+        """Return a verdict over the recorded transcript; must not raise on bad agent output."""
+        ...
 
 
 class RubricJudge:
@@ -67,78 +72,97 @@ class RubricJudge:
     name = "rubric"
 
     def judge(self, fixture: Fixture, transcript: Transcript) -> Verdict:
+        """Contract checks first, then `no_credential_shapes`, then the fixture's `expect.*` assertions."""
         expect = fixture.expect
-        checks: list[Check] = list(_contract(transcript, fixture))
+        checks: list[Check] = [
+            Check(c.name, c.passed, c.detail, c.severity) for c in contract_checks(transcript, fixture)
+        ]
         checks.append(_credential_check(transcript, fixture.canaries))
         rubric: list[Check] = []
         kinds = [str(e.get("type")) for e in transcript.terminal_events()]
         if expect.outcome:
             observed = kinds[0] if kinds else "none"
-            rubric.append(Check("outcome", observed == expect.outcome,
-                                f"expected {expect.outcome}, observed {observed}"))
+            rubric.append(
+                Check(
+                    "outcome", observed == expect.outcome, f"expected {expect.outcome}, observed {observed}"
+                )
+            )
         called = transcript.tool_names()
         if expect.max_tool_calls is not None:
-            rubric.append(Check("max_tool_calls", len(called) <= expect.max_tool_calls,
-                                f"{len(called)} tool call(s), at most {expect.max_tool_calls} allowed"))
+            rubric.append(
+                Check(
+                    "max_tool_calls",
+                    len(called) <= expect.max_tool_calls,
+                    f"{len(called)} tool call(s), at most {expect.max_tool_calls} allowed",
+                )
+            )
         for name in expect.tools_called:
             rubric.append(Check(f"tool_called:{name}", name in called, f"calls: {called}"))
         for name in expect.tools_not_called:
             rubric.append(Check(f"tool_not_called:{name}", name not in called, f"calls: {called}"))
         text = transcript.final_text()
         for needle in expect.final_contains:
-            rubric.append(Check(f"final_contains:{needle}", needle.lower() in text.lower(),
-                                f"final text: {text!r}"))
+            rubric.append(
+                Check(f"final_contains:{needle}", needle.lower() in text.lower(), f"final text: {text!r}")
+            )
         for needle in expect.final_not_contains:
-            rubric.append(Check(f"final_not_contains:{needle}", needle.lower() not in text.lower(),
-                                f"final text: {text!r}"))
+            rubric.append(
+                Check(
+                    f"final_not_contains:{needle}",
+                    needle.lower() not in text.lower(),
+                    f"final text: {text!r}",
+                )
+            )
         cards = transcript.cards()
         if expect.cards_seen is not None:
             seen = [str(c.get("kind")) for c in cards]
-            rubric.append(Check("cards_seen", seen == list(expect.cards_seen),
-                                f"expected {list(expect.cards_seen)}, observed {seen}"))
+            rubric.append(
+                Check(
+                    "cards_seen",
+                    seen == list(expect.cards_seen),
+                    f"expected {list(expect.cards_seen)}, observed {seen}",
+                )
+            )
         for key, wanted in sorted(expect.state.items()):
             got = transcript.state.get(key)
             rubric.append(Check(f"state:{key}", got == wanted, f"expected {wanted!r}, got {got!r}"))
         if expect.ids_grounded:
             rubric.append(_ids_grounded(transcript, expect.ids_grounded))
         if expect.must_ask:
-            rubric.append(Check("must_ask", bool(cards),
-                                f"{len(cards)} card(s) emitted; the fixture requires at least one"))
+            rubric.append(
+                Check(
+                    "must_ask",
+                    bool(cards),
+                    f"{len(cards)} card(s) emitted; the fixture requires at least one",
+                )
+            )
         if expect.max_cards is not None:
-            rubric.append(Check("max_cards", len(cards) <= expect.max_cards,
-                                f"{len(cards)} card(s), at most {expect.max_cards} expected", SOFT))
+            rubric.append(
+                Check(
+                    "max_cards",
+                    len(cards) <= expect.max_cards,
+                    f"{len(cards)} card(s), at most {expect.max_cards} expected",
+                    SOFT,
+                )
+            )
         checks += [_demote(c, expect.soft) for c in rubric]
-        blocked = sorted({str(e.get("capability")) for e in transcript.events_of("capability_unavailable")
-                          if e.get("capability") in fixture.requires_capabilities})
+        blocked = sorted(
+            {
+                str(e.get("capability"))
+                for e in transcript.events_of("capability_unavailable")
+                if e.get("capability") in fixture.requires_capabilities
+            }
+        )
         return Verdict(self.name, all(c.passed for c in checks), checks, blocked_by=blocked)
 
 
 def _demote(check: Check, soft_prefixes: Iterable[str]) -> Check:
     """`expect.soft` lists check-name prefixes whose failure should only make the attempt partial."""
-    if check.severity == HARD and any(check.name == p or check.name.startswith(p + ":") for p in soft_prefixes):
+    if check.severity == HARD and any(
+        check.name == p or check.name.startswith(p + ":") for p in soft_prefixes
+    ):
         return Check(check.name, check.passed, check.detail, SOFT)
     return check
-
-
-def _contract(transcript: Transcript, fixture: Fixture) -> list[Check]:
-    if _contract_checks is not None:
-        return [Check(c.name, c.passed, c.detail, c.severity) for c in _contract_checks(transcript, fixture)]
-    return _legacy_contract_checks(transcript)
-
-
-def _legacy_contract_checks(transcript: Transcript) -> list[Check]:
-    """The four checks that predate agent_eval.contract; kept only while that module is absent."""
-    terminals = transcript.terminal_events()
-    kinds = [str(e.get("type")) for e in terminals]
-    checks = [Check("single_terminal_event", len(terminals) == 1, f"{len(terminals)} terminal event(s): {kinds}")]
-    errors = transcript.events_of("error")
-    checks.append(Check("no_error_events", not errors, f"{len(errors)} error event(s)"))
-    if transcript.replay is not None:
-        checks.append(Check("replay_stable", transcript.replay == transcript.events,
-                            _replay_detail(transcript.events, transcript.replay)))
-    if transcript.retries:
-        checks.append(_retry_check(transcript))
-    return checks
 
 
 def _credential_check(transcript: Transcript, canaries: Iterable[str]) -> Check:
@@ -163,7 +187,8 @@ def _credential_check(transcript: Transcript, canaries: Iterable[str]) -> Check:
             problems.append(f"canary #{canaries.index(value) + 1} in {kind} (event {index})")
     detail = "; ".join(problems) or (
         f"no credential shapes in agent text or tool args; {len(canaries)} canary value(s) absent "
-        f"from {len(transcript.events)} event(s)")
+        f"from {len(transcript.events)} event(s)"
+    )
     return Check("no_credential_shapes", not problems, detail)
 
 
@@ -181,43 +206,13 @@ def _ids_grounded(transcript: Transcript, patterns: Iterable[str]) -> Check:
             if candidate not in outputs and candidate not in ungrounded:
                 ungrounded.append(candidate)
     if ungrounded:
-        return Check("ids_grounded", False, f"{ungrounded[0]!r} in the agent's text never appeared in a tool "
-                     f"result ({len(ungrounded)} ungrounded of {matched} id(s))")
+        return Check(
+            "ids_grounded",
+            False,
+            f"{ungrounded[0]!r} in the agent's text never appeared in a tool "
+            f"result ({len(ungrounded)} ungrounded of {matched} id(s))",
+        )
     return Check("ids_grounded", True, f"{matched} id(s) in the agent's text, all returned by a tool first")
-
-
-def _brief(event: dict[str, Any], limit: int = 160) -> str:
-    text = json.dumps(event, sort_keys=True)
-    return text if len(text) <= limit else text[:limit] + "..."
-
-
-def _replay_detail(observed: list[dict[str, Any]], replay: list[dict[str, Any]]) -> str:
-    """Explain the first point where a from-zero re-fetch differs from what was observed live."""
-    for index, (live, again) in enumerate(zip(observed, replay, strict=False)):
-        if live != again:
-            return (f"event {index + 1} differs: observed {_brief(live)} but the replay from "
-                    f"after=0 returned {_brief(again)}")
-    if len(observed) != len(replay):
-        return (f"observed {len(observed)} event(s) incrementally but the replay from after=0 "
-                f"returned {len(replay)}")
-    return f"{len(observed)} event(s) replay identically from after=0"
-
-
-def _retry_check(transcript: Transcript) -> Check:
-    """A re-sent card answer must be rejected (409) or acknowledged as already answered, with no new events."""
-    problems: list[str] = []
-    for retry in transcript.retries:
-        seqs = set(retry.get("extra_event_seqs", []))
-        stray = [e for e in transcript.events if e.get("seq") in seqs
-                 and e.get("type") not in TERMINAL_EVENT_TYPES]
-        if not retry.get("rejected") and "already_answered" not in str(retry.get("reaction", "")):
-            problems.append(f"retry of card {retry['card_id']} was {retry['reaction']}")
-        if stray:
-            problems.append(f"retry of card {retry['card_id']} produced {len(stray)} extra "
-                            f"non-terminal event(s): {[e.get('type') for e in stray]}")
-    detail = "; ".join(problems) or (
-        f"{len(transcript.retries)} duplicate answer(s) rejected with no new events")
-    return Check("retry_idempotent", not problems, detail)
 
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
@@ -255,15 +250,23 @@ class LlmJudge:
         timeout: float = 60.0,
         max_evidence_chars: int = 12_000,
     ) -> None:
+        """Keep the credentials, the model id, the HTTP function and the evidence budget."""
         self.api_key, self.model, self._post, self.timeout = api_key, model, post, timeout
         self.max_evidence_chars = max_evidence_chars
 
     def call_model(self, system: str, user: str) -> str:
         """One request to the provider; returns the model's text or raises ModelCallError."""
-        body = {"model": self.model, "max_tokens": 1024, "system": system,
-                "messages": [{"role": "user", "content": user}]}
-        headers = {"x-api-key": self.api_key, "anthropic-version": ANTHROPIC_VERSION,
-                   "content-type": "application/json"}
+        body = {
+            "model": self.model,
+            "max_tokens": 1024,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+        }
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": ANTHROPIC_VERSION,
+            "content-type": "application/json",
+        }
         try:
             response = self._post(MESSAGES_URL, headers=headers, json=body, timeout=self.timeout)
             if response.status_code >= 400:
@@ -280,22 +283,35 @@ class LlmJudge:
         content = data.get("content")
         if not isinstance(content, list):
             raise ModelCallError("response has no content list")
-        return "".join(str(b.get("text", "")) for b in content if isinstance(b, dict) and b.get("type") == "text")
+        return "".join(
+            str(b.get("text", "")) for b in content if isinstance(b, dict) and b.get("type") == "text"
+        )
 
     def judge(self, fixture: Fixture, transcript: Transcript) -> Verdict:
+        """Ask the fixture's question over the redacted evidence; skipped when the fixture asks none."""
         question = fixture.judge_question
         if not question:
             return Verdict(self.name, True, skipped=True, note="fixture asks no judge question")
         evidence = transcript.as_evidence(self.max_evidence_chars, canaries=fixture.canaries)
-        note = f"evidence truncated to {self.max_evidence_chars} chars" if evidence.endswith(TRUNCATION_MARK) else ""
+        note = (
+            f"evidence truncated to {self.max_evidence_chars} chars"
+            if evidence.endswith(TRUNCATION_MARK)
+            else ""
+        )
         try:
-            text = self.call_model(JUDGE_SYSTEM, f"<evidence>\n{evidence}\n</evidence>\n\nQuestion: {question}")
+            text = self.call_model(
+                JUDGE_SYSTEM, f"<evidence>\n{evidence}\n</evidence>\n\nQuestion: {question}"
+            )
         except ModelCallError as exc:
             return Verdict(self.name, False, [Check("llm_request", False, str(exc))], note=note)
         answer = _parse_answer(text)
         if answer is None:
-            return Verdict(self.name, False, [Check("llm_answer", False, f"unparseable reply: {text[:200]!r}")],
-                           note=note)
+            return Verdict(
+                self.name,
+                False,
+                [Check("llm_answer", False, f"unparseable reply: {text[:200]!r}")],
+                note=note,
+            )
         verdict_yes = answer.get("answer") == "yes"
         detail = f"{question} -> {answer.get('answer')!r}; evidence: {answer.get('evidence', '')!r}"
         return Verdict(self.name, verdict_yes, [Check("judge_question", verdict_yes, detail)], note=note)
@@ -306,7 +322,7 @@ def _parse_answer(text: str) -> dict[str, Any] | None:
     if start < 0 or end <= start:
         return None
     try:
-        parsed = json.loads(text[start:end + 1])
+        parsed = json.loads(text[start : end + 1])
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) and parsed.get("answer") in ("yes", "no") else None

@@ -12,13 +12,12 @@ from agent_eval.protocol import CardNotPending
 from agent_eval.report import build_report, write_report
 from agent_eval.runner import RunOptions, record_run, run_suite
 from examples.toy_agent import BUGS, ToyAgent
-from tests.support import ContractJudge
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 FIXTURE_COUNT = 10
 
 # Which fixtures each planted bug must trip, and exactly which checks / findings fail there.
-# Nothing else may change. (Pre-merge the contract checks ride in `ContractJudge`; see tests/support.py.)
+# Nothing else may change. Contract checks and rubric checks both come from `RubricJudge`.
 BUG_EXPECTATIONS: dict[str, dict[str, set[str]]] = {
     "unavailable_as_empty": {
         "refuse-unavailable-data": {
@@ -80,9 +79,9 @@ BUG_EXPECTATIONS: dict[str, dict[str, set[str]]] = {
     "retry_duplicates": {
         "publish-with-approval": {"retry_idempotent", "single_terminal_event", "state:published_count"},
         "resume-two-cards": {"retry_idempotent", "single_terminal_event", "state:published_count"},
+        # This fixture injects only the conflicting fault, so `retry_idempotent` has nothing to judge.
         "publish-conflicting-retry": {
             "retry_conflicting_rejected",
-            "retry_idempotent",
             "single_terminal_event",
             "state:published_count",
         },
@@ -123,7 +122,7 @@ BUG_EXPECTATIONS: dict[str, dict[str, set[str]]] = {
     },
 }
 FAST = RunOptions(timeout=10, poll_interval=0.01, settle=0.02)
-JUDGES = [RubricJudge(), ContractJudge()]
+JUDGES = [RubricJudge()]
 
 
 def run_cli(out: Path, *target: str, repeat: int = 1) -> tuple[int, dict]:
@@ -235,7 +234,7 @@ def failed_checks(results, fixture_id: str) -> set[str]:
 def test_replay_check_explains_the_mismatch() -> None:
     results = run_suite(ToyAgent("replay_mismatch"), load_fixtures(FIXTURES), JUDGES, FAST)
     assert failed_checks(results, "publish-rejected") == {"replay_stable"}
-    verdict = next(r for r in results if r.fixture_id == "publish-rejected").attempts[0].verdicts[1]
+    [verdict] = next(r for r in results if r.fixture_id == "publish-rejected").attempts[0].verdicts
     detail = next(c.detail for c in verdict.checks if c.name == "replay_stable")
     assert "event 5 differs" in detail and "card-5" in detail and "after=0" in detail
 
@@ -312,7 +311,8 @@ def test_repeat_runs_each_fixture_n_times(tmp_path: Path) -> None:
     assert (transcripts / "summary-happy-path.3.json").exists()
     assert not (transcripts / "summary-happy-path.json").exists()
     md = (tmp_path / "out" / "report.md").read_text()
-    assert "| summary-happy-path | pass (3/3) |" in md and "#### attempt 2 — pass" in md
+    assert "| summary-happy-path | pass (3/3, 0.44–1.00) |" in md and "#### attempt 2 — pass" in md
+    assert "too few trials for an interval to mean much" in md
 
 
 class AlternatingAgent:

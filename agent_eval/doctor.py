@@ -182,7 +182,6 @@ class _Doctor:
 
     def probe_events(self, run: AgentRun) -> dict[str, Any] | None:
         problems: list[str] = []
-        raw: list[Any] = []
 
         def collect(fresh: list[dict[str, Any]], done: bool) -> bool:
             return done or any(e.get("type") == "card" for e in fresh)
@@ -194,10 +193,11 @@ class _Doctor:
             raise _Stop from exc
         # Re-read everything from zero to also judge the events the poller filtered out.
         try:
-            raw, _ = run.events(after=0)
+            reply: Any = run.events(after=0)  # Any: the probe exists to catch the wrong shape
         except Exception as exc:  # noqa: BLE001
             self.fail("events_shape", f"events(after=0) raised {type(exc).__name__}: {exc}")
             raise _Stop from exc
+        raw = reply[0] if isinstance(reply, tuple) and len(reply) == 2 else reply
         if not isinstance(raw, list):
             self.fail("events_shape", f"'events' is {type(raw).__name__}, expected a list")
             raise _Stop
@@ -370,7 +370,7 @@ class _Doctor:
         self.fail("replay_stable", f"observed {len(self.events)} event(s), replay returned {len(replay)}")
 
     def probe_state(self, run: AgentRun) -> None:
-        body = run.state()
+        body: Any = run.state()  # Any: the probe exists to catch the wrong shape
         if not isinstance(body, dict):
             return self.fail("state_enum", f"state() returned {type(body).__name__}, expected an object")
         status, terminal = body.get("status"), body.get("terminal")

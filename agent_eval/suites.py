@@ -20,7 +20,9 @@ from agent_eval.fixtures import Fixture, FixtureError, _check_duplicates, load_f
 
 @dataclass(frozen=True)
 class SuiteEntry:
-    path: str      # relative to the manifest's directory, POSIX separators
+    """One pinned fixture: where it is, its id, and the (version, sha256) pair the suite accepts."""
+
+    path: str  # relative to the manifest's directory, POSIX separators
     id: str
     version: int
     sha256: str
@@ -28,12 +30,15 @@ class SuiteEntry:
 
 @dataclass(frozen=True)
 class Suite:
+    """A loaded `suites/<name>.yaml` manifest."""
+
     name: str
     version: int
     fixtures: tuple[SuiteEntry, ...]
     path: Path
 
     def resolve(self, entry: SuiteEntry) -> Path:
+        """The absolute path of a pinned fixture (entries are relative to the manifest)."""
         return (self.path.parent / entry.path).resolve()
 
 
@@ -60,11 +65,13 @@ def freeze(fixtures_dir: Path, out: Path, name: str | None = None) -> Suite:
 
 
 def suite_to_dict(suite: Suite) -> dict[str, Any]:
+    """The YAML-ready mapping `freeze` writes (`path` is omitted, it is where the file lives)."""
     return {
         "name": suite.name,
         "version": suite.version,
-        "fixtures": [{"path": e.path, "id": e.id, "version": e.version, "sha256": e.sha256}
-                     for e in suite.fixtures],
+        "fixtures": [
+            {"path": e.path, "id": e.id, "version": e.version, "sha256": e.sha256} for e in suite.fixtures
+        ],
     }
 
 
@@ -110,11 +117,15 @@ def load_suite_fixtures(path: Path) -> tuple[Suite, list[Fixture]]:
         if fixture.id != entry.id:
             problems.append(f"{entry.path}: id is {fixture.id!r}, the suite pins {entry.id!r}")
         elif fixture.sha256 != entry.sha256 and fixture.version <= entry.version:
-            problems.append(f"{entry.id}: content changed but version is still {fixture.version}; "
-                            f"bump `version` or re-freeze the suite")
+            problems.append(
+                f"{entry.id}: content changed but version is still {fixture.version}; "
+                f"bump `version` or re-freeze the suite"
+            )
         fixtures.append(fixture)
     if problems:
-        raise FixtureError(f"suite {suite.name} v{suite.version} ({path}) does not match its fixtures:\n  "
-                           + "\n  ".join(problems))
+        raise FixtureError(
+            f"suite {suite.name} v{suite.version} ({path}) does not match its fixtures:\n  "
+            + "\n  ".join(problems)
+        )
     _check_duplicates(fixtures)
     return suite, sorted(fixtures, key=lambda f: f.id)

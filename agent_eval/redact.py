@@ -73,5 +73,4 @@ def digest(value: Any) -> dict[str, Any]:
 
 def redact_tool_outputs(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Copy of `events` with every tool_result output reduced to `{sha256, bytes}`."""
-    return [{**e, "output": digest(e.get("output"))} if e.get("type") == "tool_result" else e
-            for e in events]
+    return [{**e, "output": digest(e.get("output"))} if e.get("type") == "tool_result" else e for e in events]

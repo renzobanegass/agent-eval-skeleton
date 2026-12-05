@@ -84,8 +84,10 @@ def test_new_keys_are_parsed_with_defaults(tmp_path: Path) -> None:
         ("id: x\ntitle: t\ntask: go\ncanaries: [1, 2]\n", "canaries"),
         ("id: x\ntitle: t\ntask: [go\n", "invalid YAML"),
         ("id: x\ntitle: t\ntask: go\ncontext:\n  token: AKIA" + "Q" * 16 + "\n", "credential-shaped"),
-        ("id: x\ntitle: t\ntask: go\ncards:\n  - kind: question\n    respond: sk-" + "k" * 24 + "\n",
-         "credential-shaped"),
+        (
+            "id: x\ntitle: t\ntask: go\ncards:\n  - kind: question\n    respond: sk-" + "k" * 24 + "\n",
+            "credential-shaped",
+        ),
     ],
 )
 def test_malformed_fixtures_are_rejected(tmp_path: Path, body: str, message: str) -> None:
@@ -118,8 +120,10 @@ def test_lookalike_extensions_warn_and_are_ignored(tmp_path: Path, capsys) -> No
 
 def test_faults_pass_rate_and_tool_budget_are_parsed(tmp_path: Path) -> None:
     path = tmp_path / "f.yaml"
-    path.write_text("id: x\ntitle: t\ntask: go\nfaults: [retry_card_answer]\nmin_pass_rate: 0.5\n"
-                    "expect:\n  max_tool_calls: 3\n")
+    path.write_text(
+        "id: x\ntitle: t\ntask: go\nfaults: [retry_card_answer]\nmin_pass_rate: 0.5\n"
+        "expect:\n  max_tool_calls: 3\n"
+    )
     fixture = load_fixture(path)
     assert fixture.faults == ("retry_card_answer",)
     assert fixture.min_pass_rate == 0.5
@@ -156,7 +160,8 @@ def test_suite_freeze_pins_hashes_and_bumps_its_version_on_change(tmp_path: Path
     suite = freeze(fixtures, out)
     assert suite.name == "default" and suite.version == 1
     assert [(e.id, e.version, e.path) for e in suite.fixtures] == [
-        (f.id, f.version, f"../fixtures/{f.path.name}") for f in load_fixtures(fixtures)]
+        (f.id, f.version, f"../fixtures/{f.path.name}") for f in load_fixtures(fixtures)
+    ]
     assert freeze(fixtures, out).version == 1  # nothing changed
     (fixtures / "one.yaml").write_text("id: one\ntitle: t\ntask: go on\nversion: 2\n")
     assert freeze(fixtures, out, name="nightly").version == 2
@@ -179,8 +184,15 @@ def test_suite_refuses_an_edit_without_a_version_bump(tmp_path: Path) -> None:
         load_suite_fixtures(out)
 
 
-@pytest.mark.parametrize("body", ["name: s\nversion: 1\n", "name: s\nversion: 0\nfixtures: [{}]\n",
-                                  "name: s\nversion: 1\nfixtures:\n  - {path: a, id: a, version: 1}\n", "[\n"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "name: s\nversion: 1\n",
+        "name: s\nversion: 0\nfixtures: [{}]\n",
+        "name: s\nversion: 1\nfixtures:\n  - {path: a, id: a, version: 1}\n",
+        "[\n",
+    ],
+)
 def test_malformed_suites_are_rejected(tmp_path: Path, body: str) -> None:
     path = tmp_path / "s.yaml"
     path.write_text(body)

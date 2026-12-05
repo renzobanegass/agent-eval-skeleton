@@ -6,8 +6,8 @@ from collections.abc import Iterator
 
 import pytest
 import requests
-from agent_eval.adapters import AgentHTTPServer, InMemoryAgent, InMemoryRun, serve_http
 
+from agent_eval.adapters import AgentHTTPServer, InMemoryAgent, InMemoryRun, serve_http
 from agent_eval.client import HttpAgent
 from agent_eval.protocol import AgentError, CardNotFound, CardNotPending, InvalidChoice
 

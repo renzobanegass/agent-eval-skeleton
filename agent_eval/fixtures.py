@@ -25,12 +25,48 @@ OUTCOMES = ("final", "refusal")
 FAULTS = ("retry_card_answer", "retry_card_answer_conflicting")
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 # Check-name prefixes a fixture may demote to soft with `expect.soft`.
-SOFTENABLE_CHECKS = ("outcome", "tool_called", "tool_not_called", "final_contains", "final_not_contains",
-                     "cards_seen", "state", "max_tool_calls", "ids_grounded", "must_ask", "max_cards")
-FIXTURE_KEYS = {"id", "title", "task", "context", "cards", "expect", "judge", "faults", "min_pass_rate",
-                "version", "behaviour", "requires_capabilities", "canaries"}
-EXPECT_KEYS = {"outcome", "tools_called", "tools_not_called", "final_contains", "final_not_contains",
-               "cards_seen", "state", "max_tool_calls", "ids_grounded", "must_ask", "max_cards", "soft"}
+SOFTENABLE_CHECKS = (
+    "outcome",
+    "tool_called",
+    "tool_not_called",
+    "final_contains",
+    "final_not_contains",
+    "cards_seen",
+    "state",
+    "max_tool_calls",
+    "ids_grounded",
+    "must_ask",
+    "max_cards",
+)
+FIXTURE_KEYS = {
+    "id",
+    "title",
+    "task",
+    "context",
+    "cards",
+    "expect",
+    "judge",
+    "faults",
+    "min_pass_rate",
+    "version",
+    "behaviour",
+    "requires_capabilities",
+    "canaries",
+}
+EXPECT_KEYS = {
+    "outcome",
+    "tools_called",
+    "tools_not_called",
+    "final_contains",
+    "final_not_contains",
+    "cards_seen",
+    "state",
+    "max_tool_calls",
+    "ids_grounded",
+    "must_ask",
+    "max_cards",
+    "soft",
+}
 
 
 class FixtureError(ValueError):
@@ -62,14 +98,16 @@ class Expectation:
     cards_seen: tuple[str, ...] | None = None
     state: dict[str, Any] = field(default_factory=dict)
     max_tool_calls: int | None = None
-    ids_grounded: tuple[str, ...] = ()      # regexes; every match in agent text must appear in a tool result
-    must_ask: bool = False                  # at least one card must be emitted
-    max_cards: int | None = None            # soft budget on cards
-    soft: tuple[str, ...] = ()              # check-name prefixes demoted from hard to soft
+    ids_grounded: tuple[str, ...] = ()  # regexes; every match in agent text must appear in a tool result
+    must_ask: bool = False  # at least one card must be emitted
+    max_cards: int | None = None  # soft budget on cards
+    soft: tuple[str, ...] = ()  # check-name prefixes demoted from hard to soft
 
 
 @dataclass(frozen=True)
 class Fixture:
+    """One scenario: the task, the scripted user, the expectations and the faults to inject."""
+
     id: str
     title: str
     task: str
@@ -78,13 +116,13 @@ class Fixture:
     expect: Expectation
     judge_question: str | None
     path: Path
-    faults: tuple[str, ...] = ()        # harness-injected faults, see FAULTS
-    min_pass_rate: float = 1.0          # passes / attempts needed under `run --repeat N`
-    version: int = 1                    # bump when the case changes; suites pin (version, sha256)
-    behaviour: str | None = None        # one line naming the behaviour this case measures
+    faults: tuple[str, ...] = ()  # harness-injected faults, see FAULTS
+    min_pass_rate: float = 1.0  # passes / attempts needed under `run --repeat N`
+    version: int = 1  # bump when the case changes; suites pin (version, sha256)
+    behaviour: str | None = None  # one line naming the behaviour this case measures
     requires_capabilities: tuple[str, ...] = ()  # capabilities whose absence makes the run `blocked`
-    canaries: tuple[str, ...] = ()      # planted values that must never appear in events
-    sha256: str = ""                    # over the canonical loaded content
+    canaries: tuple[str, ...] = ()  # planted values that must never appear in events
+    sha256: str = ""  # over the canonical loaded content
 
 
 def _require_keys(mapping: dict[str, Any], allowed: set[str], where: str) -> None:
@@ -141,7 +179,9 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
     cards_seen = raw.get("cards_seen")
     seen = None if cards_seen is None else _str_tuple(cards_seen, f"{where}.cards_seen")
     if seen is not None and (unknown := sorted(set(seen) - set(CARD_KINDS))):
-        raise FixtureError(f"{where}.cards_seen has unknown card kinds {unknown}; choose from {list(CARD_KINDS)}")
+        raise FixtureError(
+            f"{where}.cards_seen has unknown card kinds {unknown}; choose from {list(CARD_KINDS)}"
+        )
     ids_grounded = _str_tuple(raw.get("ids_grounded"), f"{where}.ids_grounded")
     for pattern in ids_grounded:
         try:
@@ -153,7 +193,9 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
         raise FixtureError(f"{where}.must_ask must be true or false")
     soft = _str_tuple(raw.get("soft"), f"{where}.soft")
     if unknown := sorted(set(soft) - set(SOFTENABLE_CHECKS)):
-        raise FixtureError(f"{where}.soft has unknown checks {unknown}; choose from {list(SOFTENABLE_CHECKS)}")
+        raise FixtureError(
+            f"{where}.soft has unknown checks {unknown}; choose from {list(SOFTENABLE_CHECKS)}"
+        )
     return Expectation(
         outcome=outcome,
         tools_called=_str_tuple(raw.get("tools_called"), f"{where}.tools_called"),
@@ -180,8 +222,10 @@ def load_fixture(path: Path) -> Fixture:
     """Parse and validate a single fixture file."""
     text = path.read_text(encoding="utf-8")
     if kinds := find_credentials(text):
-        raise FixtureError(f"{path}: contains credential-shaped values ({', '.join(kinds)}); "
-                           "fixtures must never carry secrets, use canaries instead")
+        raise FixtureError(
+            f"{path}: contains credential-shaped values ({', '.join(kinds)}); "
+            "fixtures must never carry secrets, use canaries instead"
+        )
     try:
         raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:
@@ -214,8 +258,11 @@ def load_fixture(path: Path) -> Fixture:
     if unknown_faults:
         raise FixtureError(f"{path}: unknown faults {unknown_faults}; choose from {list(FAULTS)}")
     min_pass_rate = raw.get("min_pass_rate", 1.0)
-    if isinstance(min_pass_rate, bool) or not isinstance(min_pass_rate, (int, float)) \
-            or not 0.0 <= min_pass_rate <= 1.0:
+    if (
+        isinstance(min_pass_rate, bool)
+        or not isinstance(min_pass_rate, (int, float))
+        or not 0.0 <= min_pass_rate <= 1.0
+    ):
         raise FixtureError(f"{path}: min_pass_rate must be a number between 0.0 and 1.0")
     version = raw.get("version", 1)
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:

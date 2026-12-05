@@ -7,7 +7,6 @@ import contextlib
 import os
 
 from agent_eval.adapters import AgentHTTPServer, serve_http
-
 from examples.toy_agent.agent import BUGS, CAPABILITIES, ToyAgent
 
 

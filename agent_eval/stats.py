@@ -60,4 +60,5 @@ def summarize(values: Sequence[int]) -> dict[str, float | int]:
 
 
 def format_interval(interval: tuple[float, float]) -> str:
+    """`low–high` with two decimals, as the reports print intervals."""
     return f"{interval[0]:.2f}–{interval[1]:.2f}"

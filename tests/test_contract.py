@@ -1,8 +1,8 @@
 from pathlib import Path
 
 import pytest
-from agent_eval.contract import ContractCheck, contract_checks
 
+from agent_eval.contract import ContractCheck, contract_checks
 from agent_eval.fixtures import CardBinding, Expectation, Fixture
 from agent_eval.transcript import Finding, Transcript
 

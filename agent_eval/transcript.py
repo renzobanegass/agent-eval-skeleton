@@ -19,18 +19,20 @@ class Finding:
 
     kind: str
     detail: str
-    severity: str = "hard"  # "hard" -> the attempt fails, "soft" -> partial
+    severity: str = "hard"  # "hard" -> the attempt fails, "soft" -> partial, "error" -> not judged at all
 
 
 @dataclass
 class Transcript:
+    """Everything the runner saw during one run; the single input of every judge and check."""
+
     fixture_id: str
     task: str
     run_id: str | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
     answers: list[dict[str, Any]] = field(default_factory=list)
-    retries: list[dict[str, Any]] = field(default_factory=list)   # injected duplicate card answers
-    replay: list[dict[str, Any]] | None = None                    # events re-fetched from after=0
+    retries: list[dict[str, Any]] = field(default_factory=list)  # injected duplicate card answers
+    replay: list[dict[str, Any]] | None = None  # events re-fetched from after=0
     findings: list[Finding] = field(default_factory=list)
     status: str | None = None
     state: dict[str, Any] = field(default_factory=dict)
@@ -41,22 +43,28 @@ class Transcript:
     exception: dict[str, Any] | None = None
 
     def events_of(self, *types: str) -> list[dict[str, Any]]:
+        """The events whose `type` is one of `types`, in order."""
         return [e for e in self.events if e.get("type") in types]
 
     def tool_names(self) -> list[str]:
+        """The `name` of every `tool_call`, in order (repeats included)."""
         return [str(e.get("name")) for e in self.events_of("tool_call")]
 
     def cards(self) -> list[dict[str, Any]]:
+        """The `card` events, in order."""
         return self.events_of("card")
 
     def terminal_events(self) -> list[dict[str, Any]]:
+        """The `final` / `refusal` events (the contract allows exactly one)."""
         return self.events_of(*TERMINAL_EVENT_TYPES)
 
     def final_text(self) -> str:
+        """The text of the last terminal event, or "" when there is none."""
         terminals = self.terminal_events()
         return str(terminals[-1].get("text", "")) if terminals else ""
 
     def message_texts(self) -> list[str]:
+        """The text of every `message` event."""
         return [str(e.get("text", "")) for e in self.events_of("message")]
 
     def tool_outputs(self) -> list[str]:
@@ -64,6 +72,7 @@ class Transcript:
         return [as_text(e.get("output")) for e in self.events_of("tool_result")]
 
     def to_dict(self) -> dict[str, Any]:
+        """The transcript as plain data (what `write_report` saves, after redaction)."""
         return asdict(self)
 
     def as_evidence(self, max_chars: int = 12_000, canaries: Iterable[str] = ()) -> str:

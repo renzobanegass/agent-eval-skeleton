@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import pytest
-from agent_eval.doctor import PROBE_TASK, DoctorReport, run_doctor
 
 from agent_eval.client import HttpAgent
+from agent_eval.doctor import PROBE_TASK, DoctorReport, run_doctor
 from agent_eval.protocol import CardNotPending
 from examples.toy_agent import ToyAgent
 

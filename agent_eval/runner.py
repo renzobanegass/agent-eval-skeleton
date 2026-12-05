@@ -43,14 +43,18 @@ from agent_eval.protocol import (
     ContractViolation,
     InvalidChoice,
 )
-from agent_eval.report import AttemptResult, FixtureResult, decide_status
+from agent_eval.report import ERROR_FINDINGS, AttemptResult, FixtureResult, decide_status, finding_severity
 from agent_eval.simulated_user import SimulatedUser
 from agent_eval.transcript import Finding, Transcript
 
 RETRY_FAULT = "retry_card_answer"
 CONFLICT_FAULT = "retry_card_answer_conflicting"
 ENDED = ("done", "timeout", "unexpected_card", "error", "halted_by_harness")
-ERROR_FINDINGS = ("agent_error", "contract_violation", "agent_exception")
+
+
+def _finding(kind: str, detail: str) -> Finding:
+    """A finding carrying the severity the report assigns to its kind."""
+    return Finding(kind, detail, finding_severity(kind))
 
 
 @dataclass(frozen=True)
@@ -106,7 +110,7 @@ def _ingest(
         seen = seq
     if duplicates:
         transcript.findings.append(
-            Finding(
+            _finding(
                 "duplicate_delivery",
                 f"seq {duplicates} arrived at or below the last seen seq ({seen}); ignored",
             )
@@ -221,7 +225,7 @@ def _answer_card(
     decision = user.decide(card)
     if not decision.answered or decision.choice is None:
         transcript.findings.append(
-            Finding(
+            _finding(
                 "unexpected_card",
                 f"{card.get('kind')} card {str(card.get('prompt', ''))!r} left unanswered: {decision.reason}",
             )
@@ -233,7 +237,7 @@ def _answer_card(
         reply = run.answer(card_id, choice)
     except (CardNotFound, CardNotPending, InvalidChoice) as exc:
         transcript.findings.append(
-            Finding(
+            _finding(
                 "answer_rejected", f"the agent rejected the bound answer {choice!r} to card {card_id}: {exc}"
             )
         )
@@ -281,7 +285,7 @@ def _drive(agent: Agent, fixture: Fixture, options: RunOptions, transcript: Tran
                 break
             continue
         if time.monotonic() > deadline:
-            transcript.findings.append(Finding("timeout", _timeout_detail(transcript, options.timeout)))
+            transcript.findings.append(_finding("timeout", _timeout_detail(transcript, options.timeout)))
             transcript.ended = "timeout"
             break
         time.sleep(options.poll_interval)
@@ -323,16 +327,16 @@ def record_run(agent: Agent, fixture: Fixture, options: RunOptions) -> Transcrip
         transcript.health = _probe_health(agent)
         _drive(agent, fixture, options, transcript)
     except ContractViolation as exc:
-        transcript.findings.append(Finding("contract_violation", str(exc)))
+        transcript.findings.append(_finding("contract_violation", str(exc)))
         transcript.ended = "error"
     except AgentError as exc:
-        transcript.findings.append(Finding("agent_error", str(exc)))
+        transcript.findings.append(_finding("agent_error", str(exc)))
         transcript.ended = "error"
     except Exception as exc:  # noqa: BLE001 - the agent's own code failed; record it, never crash the suite
         transcript.exception = describe_exception(exc)
         frames = " > ".join(transcript.exception["frames"])
         transcript.findings.append(
-            Finding("agent_exception", f"{type(exc).__name__}: {exc}; innermost frames: {frames}")
+            _finding("agent_exception", f"{type(exc).__name__}: {exc}; innermost frames: {frames}")
         )
         transcript.ended = "error"
     return transcript

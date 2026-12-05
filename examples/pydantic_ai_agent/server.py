@@ -23,7 +23,6 @@ import hashlib
 import os
 from typing import Any
 
-from agent_eval.adapters import AgentHTTPServer, InMemoryAgent, InMemoryRun, serve_http
 from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults, ToolApproved, ToolDenied
 from pydantic_ai.messages import (
     ModelMessage,
@@ -35,6 +34,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
 )
 
+from agent_eval.adapters import AgentHTTPServer, InMemoryAgent, InMemoryRun, serve_http
 from examples.pydantic_ai_agent.agent import (
     DENIED_MESSAGE,
     INSTRUCTIONS,

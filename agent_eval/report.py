@@ -21,6 +21,23 @@ from agent_eval.transcript import Finding, Transcript
 
 STATUS_ORDER = ("pass", "blocked", "partial", "fail", "error")  # ascending severity
 FAILING_STATUSES = ("fail", "error")  # what makes `run` exit 1 (plus partial under --strict)
+#: Findings that mean the run could not be judged at all: the attempt is `error`, no judge runs.
+ERROR_FINDINGS = ("agent_error", "contract_violation", "agent_exception")
+#: Findings the harness tolerates and reports: on their own they make the attempt `partial`, never `fail`.
+SOFT_FINDINGS = ("duplicate_delivery",)
+
+
+def finding_severity(kind: str) -> str:
+    """The severity of a finding by its kind.
+
+    "error" for `ERROR_FINDINGS`, "soft" for `SOFT_FINDINGS`, "hard" for the
+    rest (`unexpected_card`, `answer_rejected`, `timeout`).
+    """
+    if kind in ERROR_FINDINGS:
+        return "error"
+    if kind in SOFT_FINDINGS:
+        return SOFT
+    return HARD
 
 
 @dataclass
@@ -35,13 +52,16 @@ class AttemptResult:
     transcript: Transcript | None = None
 
     def transcript_name(self, fixture_id: str, repeat: int) -> str:
+        """`<id>.json` for single runs, `<id>.<attempt>.json` under `--repeat`."""
         return f"{fixture_id}.json" if repeat == 1 else f"{fixture_id}.{self.attempt}.json"
 
     @property
     def tool_calls(self) -> int | None:
+        """Number of `tool_call` events, or None when nothing was recorded."""
         return len(self.transcript.tool_names()) if self.transcript is not None else None
 
     def to_dict(self, fixture_id: str, repeat: int) -> dict[str, Any]:
+        """The JSON record of this attempt (the transcript itself is a separate file)."""
         return {
             "attempt": self.attempt,
             "status": self.status,
@@ -64,16 +84,18 @@ class FixtureResult:
 
     @property
     def passes(self) -> int:
+        """How many attempts ended `pass`."""
         return sum(1 for a in self.attempts if a.status == "pass")
 
     @property
     def status(self) -> str:
-        """pass if enough attempts passed, else the most severe status seen."""
+        """`pass` if enough attempts passed, else the most severe status seen."""
         if self.passes >= self.min_pass_rate * len(self.attempts):
             return "pass"
         return max((a.status for a in self.attempts), key=STATUS_ORDER.index)
 
     def to_dict(self, fixture: Fixture | None = None) -> dict[str, Any]:
+        """The JSON record of this fixture: status, pass rate, Wilson interval, tool-call stats, runs."""
         repeat = len(self.attempts)
         counts = [c for c in (a.tool_calls for a in self.attempts) if c is not None]
         low, high = wilson(self.passes, repeat)
@@ -97,29 +119,39 @@ class FixtureResult:
 def decide_status(verdicts: list[Verdict], findings: list[Finding], error: str | None) -> str:
     """The mechanical rule: error > failed hard check > blocked > failed soft check > pass.
 
-    A verdict that failed without naming a check counts as a failed hard check.
-    `blocked` applies only when a required capability was declared missing and
-    nothing hard failed, so a run that is both broken and blocked reads as broken.
+    Findings count with the severity of their kind (`finding_severity`): the
+    `ERROR_FINDINGS` make the attempt `error` like an explicit `error` string,
+    `duplicate_delivery` is soft, everything else (`unexpected_card`,
+    `answer_rejected`, `timeout`) is hard. A verdict that failed without naming
+    a check counts as a failed hard check. `blocked` applies only when a
+    required capability was declared missing and nothing hard failed, so a run
+    that is both broken and blocked reads as broken.
     """
-    if error:
+    severities = {finding_severity(f.kind) for f in findings}
+    if error or "error" in severities:
         return "error"
     live = [v for v in verdicts if not v.skipped]
-    hard = any(f.severity == HARD for f in findings) or any(v.failed(HARD) for v in live) \
+    hard = (
+        HARD in severities
+        or any(v.failed(HARD) for v in live)
         or any(not v.passed and not v.failed() for v in live)
+    )
     if hard:
         return "fail"
     if any(v.blocked_by for v in live):
         return "blocked"
-    if any(f.severity == SOFT for f in findings) or any(v.failed(SOFT) for v in live):
+    if SOFT in severities or any(v.failed(SOFT) for v in live):
         return "partial"
     return "pass"
 
 
 def is_failing(status: str, strict: bool = False) -> bool:
+    """Whether a fixture status makes `run` exit 1 (`partial` only under `--strict`)."""
     return status in FAILING_STATUSES or (strict and status == "partial")
 
 
 def first_identity(results: list[FixtureResult]) -> dict[str, Any]:
+    """The first non-empty `identity` any transcript reported, for the report header."""
     for result in results:
         for attempt in result.attempts:
             if attempt.transcript is not None and attempt.transcript.identity:
@@ -127,8 +159,16 @@ def first_identity(results: list[FixtureResult]) -> dict[str, Any]:
     return {}
 
 
-def build_report(results: list[FixtureResult], agent: str, judges: list[str], repeat: int = 1, *,
-                 fixtures: list[Fixture] | None = None, suite: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_report(
+    results: list[FixtureResult],
+    agent: str,
+    judges: list[str],
+    repeat: int = 1,
+    *,
+    fixtures: list[Fixture] | None = None,
+    suite: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The report as a JSON-ready dict: tool, agent, identity, suite, judges, summary, fixtures by id."""
     ordered = sorted(results, key=lambda r: r.fixture_id)
     by_id = {f.id: f for f in fixtures or []}
     summary = {status: sum(1 for r in ordered if r.status == status) for status in STATUS_ORDER}
@@ -146,6 +186,7 @@ def build_report(results: list[FixtureResult], agent: str, judges: list[str], re
 
 
 def format_identity(identity: dict[str, Any]) -> str:
+    """`name version (build) key=value...` for the report header, or "unknown"."""
     parts = [str(identity[k]) for k in ("name", "version") if identity.get(k)]
     if identity.get("build"):
         parts.append(f"({identity['build']})")
@@ -154,8 +195,11 @@ def format_identity(identity: dict[str, Any]) -> str:
 
 
 def summary_line(summary: dict[str, int]) -> str:
-    return (f"{summary['total']} fixtures: {summary['pass']} pass, {summary['partial']} partial, "
-            f"{summary['fail']} fail, {summary['blocked']} blocked, {summary['error']} error")
+    """One line with the fixture counts per status."""
+    return (
+        f"{summary['total']} fixtures: {summary['pass']} pass, {summary['partial']} partial, "
+        f"{summary['fail']} fail, {summary['blocked']} blocked, {summary['error']} error"
+    )
 
 
 def _run_lines(run: dict[str, Any]) -> list[str]:
@@ -183,9 +227,15 @@ def _run_lines(run: dict[str, Any]) -> list[str]:
 def _notes(fx: dict[str, Any]) -> list[str]:
     notes: list[str] = []
     for run in fx["runs"]:
-        failed = [c["name"] + (" (soft)" if c.get("severity") == SOFT else "")
-                  for v in run["verdicts"] for c in v["checks"] if not c["passed"]]
-        blocked = [f"blocked by: {', '.join(v['blocked_by'])}" for v in run["verdicts"] if v.get("blocked_by")]
+        failed = [
+            c["name"] + (" (soft)" if c.get("severity") == SOFT else "")
+            for v in run["verdicts"]
+            for c in v["checks"]
+            if not c["passed"]
+        ]
+        blocked = [
+            f"blocked by: {', '.join(v['blocked_by'])}" for v in run["verdicts"] if v.get("blocked_by")
+        ]
         # A finding explains the failed checks downstream of it; show one or the other.
         for note in [f"{f['kind']}: {f['detail']}" for f in run["findings"]] or failed or blocked:
             if note not in notes:
@@ -205,6 +255,7 @@ def _tool_calls_cell(fx: dict[str, Any]) -> str:
 
 
 def render_markdown(report: dict[str, Any]) -> str:
+    """report.md: header, summary table (one row per fixture) and per-fixture details."""
     s, repeat = report["summary"], report["repeat"]
     header = f"Agent: `{report['agent']}` · Judges: {', '.join(report['judges'])}"
     if report.get("identity"):
@@ -215,8 +266,10 @@ def render_markdown(report: dict[str, Any]) -> str:
         header += f" · Attempts per fixture: {repeat}"
     lines = ["# Agent eval report", "", header, "", f"**{summary_line(s)}**", ""]
     if 1 < repeat < FEW_TRIALS:
-        lines += [f"Intervals are Wilson 95% over {repeat} attempts: too few trials for an interval to mean much.",
-                  ""]
+        lines += [
+            f"Intervals are Wilson 95% over {repeat} attempts: too few trials for an interval to mean much.",
+            "",
+        ]
     elif repeat > 1:
         lines += [f"Intervals are Wilson 95% over {repeat} attempts.", ""]
     lines += ["| Fixture | Status | Checks | Tool calls | Notes |", "|---|---|---|---|---|"]
@@ -226,8 +279,10 @@ def render_markdown(report: dict[str, Any]) -> str:
         status = fx["status"]
         if repeat > 1:
             status += f" ({fx['passes']}/{fx['attempts']}, {format_interval(tuple(fx['wilson_95']))})"
-        lines.append(f"| {fx['id']} | {status} | {passed}/{len(checks)} | {_tool_calls_cell(fx)} | "
-                     f"{'; '.join(_notes(fx))} |")
+        lines.append(
+            f"| {fx['id']} | {status} | {passed}/{len(checks)} | {_tool_calls_cell(fx)} | "
+            f"{'; '.join(_notes(fx))} |"
+        )
     lines += ["", "## Details", ""]
     for fx in report["fixtures"]:
         lines += [f"### {fx['id']} — {fx['status']}", "", f"{fx['title']}", ""]
@@ -236,17 +291,25 @@ def render_markdown(report: dict[str, Any]) -> str:
         if repeat == 1:
             lines += _run_lines(fx["runs"][0])
         else:
-            lines.append(f"{fx['passes']}/{fx['attempts']} attempts passed "
-                         f"(min_pass_rate {fx['min_pass_rate']}, pass rate {fx['pass_rate']:.2f}, "
-                         f"95% interval {format_interval(tuple(fx['wilson_95']))})")
+            lines.append(
+                f"{fx['passes']}/{fx['attempts']} attempts passed "
+                f"(min_pass_rate {fx['min_pass_rate']}, pass rate {fx['pass_rate']:.2f}, "
+                f"95% interval {format_interval(tuple(fx['wilson_95']))})"
+            )
             for run in fx["runs"]:
                 lines += ["", f"#### attempt {run['attempt']} — {run['status']}", ""] + _run_lines(run)
         lines.append("")
     return "\n".join(lines)
 
 
-def write_report(out_dir: Path, report: dict[str, Any], results: list[FixtureResult],
-                 fixtures: list[Fixture] | None = None, *, redact_tool_output: bool = False) -> None:
+def write_report(
+    out_dir: Path,
+    report: dict[str, Any],
+    results: list[FixtureResult],
+    fixtures: list[Fixture] | None = None,
+    *,
+    redact_tool_output: bool = False,
+) -> None:
     """Write report.json, report.md and one transcript per attempt; remove stale transcripts.
 
     Everything written is redacted: credential shapes by pattern, the fixtures'

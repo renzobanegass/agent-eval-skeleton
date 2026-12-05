@@ -135,9 +135,8 @@ def test_cards_block_and_the_answer_semantics_hold(pydantic_ai_agent: str) -> No
 
 
 def test_doctor_passes_against_the_pydantic_example(pydantic_ai_agent: str) -> None:
-    from agent_eval.doctor import run_doctor
-
     from agent_eval.client import HttpAgent
+    from agent_eval.doctor import run_doctor
 
     report = run_doctor(HttpAgent(pydantic_ai_agent), timeout=20)
     assert report.ok, str(report)

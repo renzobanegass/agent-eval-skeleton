@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import inspect
 import json
 import os
 import sys
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_eval.client import HttpAgent
+from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
 from agent_eval.judge import SOFT, default_judges
 from agent_eval.protocol import Agent
@@ -38,10 +38,18 @@ class CliError(Exception):
 def _add_target(parser: argparse.ArgumentParser) -> None:
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--agent-url", help="base URL of an agent speaking the HTTP contract")
-    target.add_argument("--agent", metavar="MODULE:ATTR",
-                        help="in-process agent: an object implementing Agent, or a zero-arg callable returning one")
-    parser.add_argument("--header", action="append", default=[], metavar="'Name: value'",
-                        help=f"HTTP header for --agent-url (repeatable; also ${HEADERS_ENV} as a JSON object)")
+    target.add_argument(
+        "--agent",
+        metavar="MODULE:ATTR",
+        help="in-process agent: an object implementing Agent, or a zero-arg callable returning one",
+    )
+    parser.add_argument(
+        "--header",
+        action="append",
+        default=[],
+        metavar="'Name: value'",
+        help=f"HTTP header for --agent-url (repeatable; also ${HEADERS_ENV} as a JSON object)",
+    )
 
 
 def _add_source(parser: argparse.ArgumentParser) -> None:
@@ -51,6 +59,7 @@ def _add_source(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The `agent-eval` argument parser with every subcommand."""
     parser = argparse.ArgumentParser(prog="agent-eval", description="Black-box evals for LLM agents.")
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run every fixture against an agent and write a report")
@@ -58,20 +67,28 @@ def build_parser() -> argparse.ArgumentParser:
     _add_source(run)
     run.add_argument("--report", type=Path, default=Path("out"), help="output directory")
     run.add_argument("--timeout", type=float, default=30.0, help="seconds to wait per run")
-    run.add_argument("--repeat", type=int, default=1, metavar="N", help="run each fixture N times (default 1)")
+    run.add_argument(
+        "--repeat", type=int, default=1, metavar="N", help="run each fixture N times (default 1)"
+    )
     run.add_argument("--no-llm-judge", action="store_true", help="never use the LLM judge, even with a key")
     run.add_argument("--verbose", action="store_true", help="print each failed check under its fixture")
     run.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
-    run.add_argument("--redact-tool-output", action="store_true",
-                     help="save tool_result outputs as {sha256, bytes} instead of their content")
+    run.add_argument(
+        "--redact-tool-output",
+        action="store_true",
+        help="save tool_result outputs as {sha256, bytes} instead of their content",
+    )
     run.add_argument("--json", action="store_true", help="print the summary as JSON instead of text")
     validate = sub.add_parser("validate", help="parse fixtures (or check a suite) without running anything")
     _add_source(validate)
     compare = sub.add_parser("compare", help="diff two report.json files; exit 1 on any regression")
     compare.add_argument("baseline", type=Path)
     compare.add_argument("current", type=Path)
-    compare.add_argument("--allow-identity-change", action="store_true",
-                         help="compare even when the agents' name/version/build differ")
+    compare.add_argument(
+        "--allow-identity-change",
+        action="store_true",
+        help="compare even when the agents' name/version/build differ",
+    )
     doctor = sub.add_parser("doctor", help="probe an agent's conformance to the contract")
     _add_target(doctor)
     suite = sub.add_parser("suite", help="suite manifests")
@@ -122,14 +139,12 @@ def parse_headers(flags: Iterable[str], env: str | None) -> dict[str, str]:
 
 
 def make_http_agent(base_url: str, headers: dict[str, str]) -> HttpAgent:
-    if "headers" in inspect.signature(HttpAgent).parameters:
-        return HttpAgent(base_url, headers=headers)  # type: ignore[call-arg,unused-ignore]
-    agent = HttpAgent(base_url)
-    agent.session.headers.update(headers)
-    return agent
+    """An `HttpAgent` for `--agent-url` carrying the `--header` / $AGENT_EVAL_HEADERS values."""
+    return HttpAgent(base_url, headers=headers)
 
 
 def build_agent(args: argparse.Namespace) -> Agent:
+    """The agent named by `--agent-url` or `--agent`; usage problems become `CliError`."""
     headers = parse_headers(args.header, os.environ.get(HEADERS_ENV))
     if args.agent_url:
         return make_http_agent(args.agent_url, headers)
@@ -170,22 +185,39 @@ def _failed_lines(result: FixtureResult, repeat: int) -> list[str]:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    """`run`: drive every fixture, write the report, print one line per fixture; exit 0/1."""
     if args.repeat < 1:
         raise CliError("--repeat must be at least 1")
     fixtures, suite = load_cases(args)
     agent = build_agent(args)
     judges = default_judges(allow_llm=not args.no_llm_judge)
     results = run_suite(agent, fixtures, judges, RunOptions(timeout=args.timeout), repeat=args.repeat)
-    report = build_report(results, args.agent_url or args.agent, [j.name for j in judges], args.repeat,
-                          fixtures=fixtures, suite=suite)
+    report = build_report(
+        results,
+        args.agent_url or args.agent,
+        [j.name for j in judges],
+        args.repeat,
+        fixtures=fixtures,
+        suite=suite,
+    )
     write_report(args.report, report, results, fixtures, redact_tool_output=args.redact_tool_output)
     summary = report["summary"]
     failing = [r.fixture_id for r in results if is_failing(r.status, args.strict)]
     code = 1 if failing else 0
     if args.json:
-        print(json.dumps({"summary": summary, "fixtures": {r.fixture_id: r.status for r in results},
-                          "identity": report["identity"], "suite": suite, "report": str(args.report / "report.md"),
-                          "exit_code": code}, sort_keys=True))
+        print(
+            json.dumps(
+                {
+                    "summary": summary,
+                    "fixtures": {r.fixture_id: r.status for r in results},
+                    "identity": report["identity"],
+                    "suite": suite,
+                    "report": str(args.report / "report.md"),
+                    "exit_code": code,
+                },
+                sort_keys=True,
+            )
+        )
         return code
     for result in sorted(results, key=lambda r: r.fixture_id):
         rate = f"  {result.passes}/{len(result.attempts)}" if args.repeat > 1 else ""
@@ -200,20 +232,26 @@ def cmd_run(args: argparse.Namespace) -> int:
     strict = " (--strict: partial counts as failing)" if args.strict and summary["partial"] else ""
     print(f"\n{summary_line(summary)}{strict} -> open {args.report / 'report.md'}")
     if summary["error"]:
-        print(f"{summary['error']} fixture(s) could not be judged: see the transcripts above", file=sys.stderr)
+        print(
+            f"{summary['error']} fixture(s) could not be judged: see the transcripts above", file=sys.stderr
+        )
     return code
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
+    """`validate`: load the fixtures (or check a suite's pins) and print one line each."""
     fixtures, suite = load_cases(args)
     for fixture in fixtures:
         print(f"ok  {fixture.id}  v{fixture.version}  ({fixture.path.name})")
     if suite:
-        print(f"suite {suite['name']} v{suite['version']}: {len(fixtures)} fixture(s) match their pinned hashes")
+        print(
+            f"suite {suite['name']} v{suite['version']}: {len(fixtures)} fixture(s) match their pinned hashes"
+        )
     return 0
 
 
 def cmd_list(args: argparse.Namespace) -> int:
+    """`list`: print id, version, title and behaviour of every fixture in a directory."""
     fixtures, _ = load_cases(argparse.Namespace(suite=None, fixtures=args.fixtures))
     for fixture in fixtures:
         print(f"{fixture.id}  v{fixture.version}  {fixture.title}")
@@ -224,6 +262,7 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_suite(args: argparse.Namespace) -> int:
+    """`suite freeze`: pin every fixture of a directory by version and sha256."""
     try:
         suite = freeze(args.fixtures, args.out, args.name)
     except (FixtureError, OSError) as exc:
@@ -233,11 +272,7 @@ def cmd_suite(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    try:
-        from agent_eval.doctor import run_doctor  # type: ignore[import-not-found,unused-ignore]
-    except ImportError:
-        print("doctor is not available in this build", file=sys.stderr)
-        return 2
+    """`doctor`: probe the agent's conformance and print one `ok|fail|skip` line per probe; exit 0/1."""
     agent = build_agent(args)
     report = run_doctor(agent)
     for line in report.lines:
@@ -262,8 +297,11 @@ def _by_id(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def identity_conflicts(baseline: dict[str, Any], current: dict[str, Any]) -> list[str]:
     """name/version/build values that both reports state and that differ."""
     base, cur = baseline.get("identity") or {}, current.get("identity") or {}
-    return [f"{k}: {base[k]!r} -> {cur[k]!r}" for k in IDENTITY_KEYS
-            if base.get(k) and cur.get(k) and base[k] != cur[k]]
+    return [
+        f"{k}: {base[k]!r} -> {cur[k]!r}"
+        for k in IDENTITY_KEYS
+        if base.get(k) and cur.get(k) and base[k] != cur[k]
+    ]
 
 
 def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[list[str], bool]:
@@ -287,7 +325,9 @@ def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[
         for fid in changed:
             regression = base[fid]["status"] == "pass"
             regressed |= regression
-            label = "regression" if regression else ("improvement" if cur[fid]["status"] == "pass" else "changed")
+            label = (
+                "regression" if regression else ("improvement" if cur[fid]["status"] == "pass" else "changed")
+            )
             row = f"| {fid} | {base[fid]['status']} | {cur[fid]['status']} | {label} |"
             if with_intervals:
                 row += f" {_diff_cell(base[fid], cur[fid])} |"
@@ -300,11 +340,15 @@ def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[
         lines.append(f"- removed fixture `{fid}` (was {base[fid]['status']})")
     for fid in sorted(set(base) & set(cur)):
         if base[fid].get("sha256") and cur[fid].get("sha256") and base[fid]["sha256"] != cur[fid]["sha256"]:
-            lines.append(f"- fixture `{fid}` changed since the baseline "
-                         f"(v{base[fid].get('version')} -> v{cur[fid].get('version')}); statuses are not comparable")
+            lines.append(
+                f"- fixture `{fid}` changed since the baseline "
+                f"(v{base[fid].get('version')} -> v{cur[fid].get('version')}); statuses are not comparable"
+            )
     if with_intervals and min(repeats) < FEW_TRIALS:
-        lines.append(f"- intervals over {repeats[0]} and {repeats[1]} attempts: "
-                     "too few trials for an interval to mean much")
+        lines.append(
+            f"- intervals over {repeats[0]} and {repeats[1]} attempts: "
+            "too few trials for an interval to mean much"
+        )
     if not lines:
         lines.append(f"No status changes across {len(cur)} fixture(s).")
     return lines, regressed
@@ -322,14 +366,18 @@ def _diff_cell(base: dict[str, Any], cur: dict[str, Any]) -> str:
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
+    """`compare`: diff two report.json files; exit 1 on a regression, 2 on an identity mismatch."""
     try:
         baseline, current = _load_report(args.baseline), _load_report(args.current)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise CliError(f"report error: {exc}") from exc
     conflicts = identity_conflicts(baseline, current)
     if conflicts and not args.allow_identity_change:
-        raise CliError("identity mismatch: the reports come from different agents (" + "; ".join(conflicts)
-                       + "); pass --allow-identity-change to compare them anyway")
+        raise CliError(
+            "identity mismatch: the reports come from different agents ("
+            + "; ".join(conflicts)
+            + "); pass --allow-identity-change to compare them anyway"
+        )
     if conflicts:
         print("note: comparing different agents (" + "; ".join(conflicts) + ")")
     lines, regressed = compare_reports(baseline, current)
@@ -338,11 +386,18 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 1 if regressed else 0
 
 
-COMMANDS = {"run": cmd_run, "validate": cmd_validate, "compare": cmd_compare, "doctor": cmd_doctor,
-            "suite": cmd_suite, "list": cmd_list}
+COMMANDS = {
+    "run": cmd_run,
+    "validate": cmd_validate,
+    "compare": cmd_compare,
+    "doctor": cmd_doctor,
+    "suite": cmd_suite,
+    "list": cmd_list,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Entry point: dispatch the subcommand and turn every error into one line and an exit code."""
     args = build_parser().parse_args(argv)
     try:
         return COMMANDS[args.command](args)
@@ -352,6 +407,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - the harness itself must never dump a traceback on the user
         if getattr(args, "verbose", False):
             traceback.print_exc()
-        print(f"harness error: {type(exc).__name__}: {exc} (re-run with --verbose for the traceback)",
-              file=sys.stderr)
+        print(
+            f"harness error: {type(exc).__name__}: {exc} (re-run with --verbose for the traceback)",
+            file=sys.stderr,
+        )
         return 2
