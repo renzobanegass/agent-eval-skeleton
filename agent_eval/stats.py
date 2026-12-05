@@ -11,6 +11,7 @@ import math
 from collections.abc import Sequence
 
 Z_95 = 1.96
+FEW_TRIALS = 6  # below this many attempts, an interval is printed with a warning
 
 
 def wilson(passes: int, n: int, z: float = Z_95) -> tuple[float, float]:

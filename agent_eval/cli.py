@@ -1,41 +1,87 @@
-"""Command line: `agent-eval run ...`, `agent-eval validate ...`, `agent-eval compare ...`."""
+"""Command line: `agent-eval run|validate|compare|doctor|suite|list`.
+
+Exit codes: 0 ok, 1 a fixture failed or errored (or regressed, for `compare`),
+2 usage, fixture, suite or report error. Nothing here prints a traceback
+unless `--verbose` is on.
+"""
 
 from __future__ import annotations
 
 import argparse
 import importlib
+import inspect
 import json
 import os
 import sys
+import traceback
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from agent_eval.client import HttpAgent
-from agent_eval.fixtures import FixtureError, load_fixtures
-from agent_eval.judge import default_judges
+from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
+from agent_eval.judge import SOFT, default_judges
 from agent_eval.protocol import Agent
-from agent_eval.report import build_report, write_report
+from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
 from agent_eval.runner import RunOptions, run_suite
+from agent_eval.stats import FEW_TRIALS, format_interval, newcombe_diff
+from agent_eval.suites import freeze, load_suite_fixtures
+
+HEADERS_ENV = "AGENT_EVAL_HEADERS"
+IDENTITY_KEYS = ("name", "version", "build")
+
+
+class CliError(Exception):
+    """A usage-level problem; printed as one line, exit 2."""
+
+
+def _add_target(parser: argparse.ArgumentParser) -> None:
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--agent-url", help="base URL of an agent speaking the HTTP contract")
+    target.add_argument("--agent", metavar="MODULE:ATTR",
+                        help="in-process agent: an object implementing Agent, or a zero-arg callable returning one")
+    parser.add_argument("--header", action="append", default=[], metavar="'Name: value'",
+                        help=f"HTTP header for --agent-url (repeatable; also ${HEADERS_ENV} as a JSON object)")
+
+
+def _add_source(parser: argparse.ArgumentParser) -> None:
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--fixtures", type=Path, help="directory of YAML fixtures (default: fixtures/)")
+    source.add_argument("--suite", type=Path, help="suite manifest written by `suite freeze`")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-eval", description="Black-box evals for LLM agents.")
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run every fixture against an agent and write a report")
-    target = run.add_mutually_exclusive_group(required=True)
-    target.add_argument("--agent-url", help="base URL of an agent speaking the HTTP contract")
-    target.add_argument("--agent", metavar="MODULE:ATTR",
-                        help="in-process agent: an object implementing Agent, or a zero-arg callable returning one")
-    run.add_argument("--fixtures", type=Path, default=Path("fixtures"), help="directory of YAML fixtures")
+    _add_target(run)
+    _add_source(run)
     run.add_argument("--report", type=Path, default=Path("out"), help="output directory")
     run.add_argument("--timeout", type=float, default=30.0, help="seconds to wait per run")
     run.add_argument("--repeat", type=int, default=1, metavar="N", help="run each fixture N times (default 1)")
     run.add_argument("--no-llm-judge", action="store_true", help="never use the LLM judge, even with a key")
-    validate = sub.add_parser("validate", help="parse fixtures without running anything")
-    validate.add_argument("--fixtures", type=Path, default=Path("fixtures"))
+    run.add_argument("--verbose", action="store_true", help="print each failed check under its fixture")
+    run.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
+    run.add_argument("--redact-tool-output", action="store_true",
+                     help="save tool_result outputs as {sha256, bytes} instead of their content")
+    run.add_argument("--json", action="store_true", help="print the summary as JSON instead of text")
+    validate = sub.add_parser("validate", help="parse fixtures (or check a suite) without running anything")
+    _add_source(validate)
     compare = sub.add_parser("compare", help="diff two report.json files; exit 1 on any regression")
     compare.add_argument("baseline", type=Path)
     compare.add_argument("current", type=Path)
+    compare.add_argument("--allow-identity-change", action="store_true",
+                         help="compare even when the agents' name/version/build differ")
+    doctor = sub.add_parser("doctor", help="probe an agent's conformance to the contract")
+    _add_target(doctor)
+    suite = sub.add_parser("suite", help="suite manifests")
+    suite_sub = suite.add_subparsers(dest="suite_command", required=True)
+    freeze_p = suite_sub.add_parser("freeze", help="pin every fixture of a directory by version and sha256")
+    freeze_p.add_argument("--fixtures", type=Path, default=Path("fixtures"))
+    freeze_p.add_argument("--out", type=Path, default=Path("suites/default.yaml"))
+    freeze_p.add_argument("--name", help="suite name (default: the file stem)")
+    listing = sub.add_parser("list", help="print id, version, title and behaviour of every fixture")
+    listing.add_argument("--fixtures", type=Path, default=Path("fixtures"))
     return parser
 
 
@@ -52,92 +98,260 @@ def load_agent(spec: str) -> Agent:
     if isinstance(obj, type) or not hasattr(obj, "start"):
         obj = obj()
     if not callable(getattr(obj, "start", None)):
-        raise ValueError(f"{spec} does not implement Agent (no start() method)")
-    return obj
+        raise TypeError(f"{spec} does not implement Agent (no start() method)")
+    return cast(Agent, obj)
+
+
+def parse_headers(flags: Iterable[str], env: str | None) -> dict[str, str]:
+    """Headers from $AGENT_EVAL_HEADERS (a JSON object) overridden by repeated --header 'Name: value'."""
+    headers: dict[str, str] = {}
+    if env:
+        try:
+            loaded = json.loads(env)
+        except json.JSONDecodeError as exc:
+            raise CliError(f"${HEADERS_ENV} is not valid JSON: {exc}") from exc
+        if not isinstance(loaded, dict) or not all(isinstance(v, str) for v in loaded.values()):
+            raise CliError(f"${HEADERS_ENV} must be a JSON object of string values")
+        headers.update(loaded)
+    for flag in flags:
+        name, sep, value = flag.partition(":")
+        if not sep or not name.strip():
+            raise CliError(f"--header must look like 'Name: value', got {flag!r}")
+        headers[name.strip()] = value.strip()
+    return headers
+
+
+def make_http_agent(base_url: str, headers: dict[str, str]) -> HttpAgent:
+    if "headers" in inspect.signature(HttpAgent).parameters:
+        return HttpAgent(base_url, headers=headers)  # type: ignore[call-arg,unused-ignore]
+    agent = HttpAgent(base_url)
+    agent.session.headers.update(headers)
+    return agent
+
+
+def build_agent(args: argparse.Namespace) -> Agent:
+    headers = parse_headers(args.header, os.environ.get(HEADERS_ENV))
+    if args.agent_url:
+        return make_http_agent(args.agent_url, headers)
+    if headers:
+        print("note: --header only applies to --agent-url", file=sys.stderr)
+    try:
+        return load_agent(args.agent)
+    except (ImportError, AttributeError, ValueError, TypeError) as exc:
+        raise CliError(f"agent error: {exc}") from exc
+
+
+def load_cases(args: argparse.Namespace) -> tuple[list[Fixture], dict[str, Any] | None]:
+    """Fixtures from --suite or --fixtures (default fixtures/), plus the suite record for the report."""
+    try:
+        if args.suite:
+            suite, fixtures = load_suite_fixtures(args.suite)
+            return fixtures, {"name": suite.name, "version": suite.version}
+        return load_fixtures(args.fixtures or Path("fixtures")), None
+    except (FixtureError, OSError) as exc:
+        raise CliError(f"fixture error: {exc}") from exc
+
+
+def _failed_lines(result: FixtureResult, repeat: int) -> list[str]:
+    lines = []
+    for attempt in result.attempts:
+        prefix = f"attempt {attempt.attempt}: " if repeat > 1 else ""
+        if attempt.error:
+            lines.append(f"{prefix}error — {attempt.error}")
+        for finding in attempt.findings:
+            lines.append(f"{prefix}finding {finding.kind} — {finding.detail}")
+        for verdict in attempt.verdicts:
+            for check in verdict.failed():
+                soft = " (soft)" if check.severity == SOFT else ""
+                lines.append(f"{prefix}{check.name}{soft} — {check.detail}")
+            if verdict.blocked_by:
+                lines.append(f"{prefix}blocked by missing capabilities: {', '.join(verdict.blocked_by)}")
+    return lines
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    try:
-        fixtures = load_fixtures(args.fixtures)
-    except (FixtureError, OSError) as exc:
-        print(f"fixture error: {exc}", file=sys.stderr)
-        return 2
     if args.repeat < 1:
-        print("--repeat must be at least 1", file=sys.stderr)
-        return 2
-    try:
-        agent: Agent = HttpAgent(args.agent_url) if args.agent_url else load_agent(args.agent)
-    except (ImportError, AttributeError, ValueError, TypeError) as exc:
-        print(f"agent error: {exc}", file=sys.stderr)
-        return 2
+        raise CliError("--repeat must be at least 1")
+    fixtures, suite = load_cases(args)
+    agent = build_agent(args)
     judges = default_judges(allow_llm=not args.no_llm_judge)
     results = run_suite(agent, fixtures, judges, RunOptions(timeout=args.timeout), repeat=args.repeat)
-    report = build_report(results, args.agent_url or args.agent, [j.name for j in judges], args.repeat)
-    write_report(args.report, report, results)
+    report = build_report(results, args.agent_url or args.agent, [j.name for j in judges], args.repeat,
+                          fixtures=fixtures, suite=suite)
+    write_report(args.report, report, results, fixtures, redact_tool_output=args.redact_tool_output)
+    summary = report["summary"]
+    failing = [r.fixture_id for r in results if is_failing(r.status, args.strict)]
+    code = 1 if failing else 0
+    if args.json:
+        print(json.dumps({"summary": summary, "fixtures": {r.fixture_id: r.status for r in results},
+                          "identity": report["identity"], "suite": suite, "report": str(args.report / "report.md"),
+                          "exit_code": code}, sort_keys=True))
+        return code
     for result in sorted(results, key=lambda r: r.fixture_id):
         rate = f"  {result.passes}/{len(result.attempts)}" if args.repeat > 1 else ""
-        print(f"{result.status:8s} {result.fixture_id}{rate}")
-    summary = report["summary"]
-    print(f"\n{summary['total']} fixtures: {summary['pass']} pass, {summary['fail']} fail, "
-          f"{summary['finding']} finding, {summary['error']} error -> {args.report / 'report.md'}")
-    return 0 if summary["pass"] == summary["total"] else 1
+        hint = ""
+        if result.status == "error":
+            name = f"{result.fixture_id}.json" if args.repeat == 1 else f"{result.fixture_id}.<attempt>.json"
+            hint = f"  -> see {args.report / 'transcripts' / name}"
+        print(f"{result.status:8s} {result.fixture_id}{rate}{hint}")
+        if args.verbose and result.status != "pass":
+            for line in _failed_lines(result, args.repeat):
+                print(f"         {line}")
+    strict = " (--strict: partial counts as failing)" if args.strict and summary["partial"] else ""
+    print(f"\n{summary_line(summary)}{strict} -> open {args.report / 'report.md'}")
+    if summary["error"]:
+        print(f"{summary['error']} fixture(s) could not be judged: see the transcripts above", file=sys.stderr)
+    return code
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    try:
-        fixtures = load_fixtures(args.fixtures)
-    except (FixtureError, OSError) as exc:
-        print(f"fixture error: {exc}", file=sys.stderr)
-        return 2
+    fixtures, suite = load_cases(args)
     for fixture in fixtures:
-        print(f"ok  {fixture.id}  ({fixture.path.name})")
+        print(f"ok  {fixture.id}  v{fixture.version}  ({fixture.path.name})")
+    if suite:
+        print(f"suite {suite['name']} v{suite['version']}: {len(fixtures)} fixture(s) match their pinned hashes")
     return 0
 
 
-def _statuses(path: Path) -> dict[str, str]:
+def cmd_list(args: argparse.Namespace) -> int:
+    fixtures, _ = load_cases(argparse.Namespace(suite=None, fixtures=args.fixtures))
+    for fixture in fixtures:
+        print(f"{fixture.id}  v{fixture.version}  {fixture.title}")
+        if fixture.behaviour:
+            print(f"    behaviour: {fixture.behaviour}")
+    print(f"\n{len(fixtures)} fixture(s) in {args.fixtures}")
+    return 0
+
+
+def cmd_suite(args: argparse.Namespace) -> int:
+    try:
+        suite = freeze(args.fixtures, args.out, args.name)
+    except (FixtureError, OSError) as exc:
+        raise CliError(f"suite error: {exc}") from exc
+    print(f"wrote {args.out}: suite {suite.name} v{suite.version}, {len(suite.fixtures)} fixture(s) pinned")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    try:
+        from agent_eval.doctor import run_doctor  # type: ignore[import-not-found,unused-ignore]
+    except ImportError:
+        print("doctor is not available in this build", file=sys.stderr)
+        return 2
+    agent = build_agent(args)
+    report = run_doctor(agent)
+    for line in report.lines:
+        print(line)
+    return 0 if report.ok else 1
+
+
+def _load_report(path: Path) -> dict[str, Any]:
     report = json.loads(path.read_text(encoding="utf-8"))
-    return {fx["id"]: fx["status"] for fx in report["fixtures"]}
+    if not isinstance(report, dict) or not isinstance(report.get("fixtures"), list):
+        raise TypeError(f"{path} is not a report.json (no fixtures list)")
+    for fx in report["fixtures"]:
+        if not isinstance(fx, dict) or "id" not in fx or "status" not in fx:
+            raise TypeError(f"{path}: every fixture needs an id and a status")
+    return report
 
 
-def compare_reports(baseline: dict[str, str], current: dict[str, str]) -> tuple[list[str], bool]:
+def _by_id(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {fx["id"]: fx for fx in report["fixtures"]}
+
+
+def identity_conflicts(baseline: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    """name/version/build values that both reports state and that differ."""
+    base, cur = baseline.get("identity") or {}, current.get("identity") or {}
+    return [f"{k}: {base[k]!r} -> {cur[k]!r}" for k in IDENTITY_KEYS
+            if base.get(k) and cur.get(k) and base[k] != cur[k]]
+
+
+def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[list[str], bool]:
     """Markdown lines describing status changes, and whether any of them is a regression.
 
     A regression is a fixture that passed in the baseline and does not now, or a
-    new fixture that does not pass. Improvements and removals are reported only.
+    new fixture that does not pass. Improvements, removals and `blocked` outcomes
+    are reported only. When both reports repeated every fixture, the difference in
+    pass rate comes with a Newcombe 95% interval; it is informational and never
+    decides the result.
     """
+    base, cur = _by_id(baseline), _by_id(current)
+    repeats = int(baseline.get("repeat", 1)), int(current.get("repeat", 1))
+    with_intervals = min(repeats) >= 2
     lines: list[str] = []
     regressed = False
-    changed = [fid for fid in sorted(baseline) if fid in current and baseline[fid] != current[fid]]
+    changed = [fid for fid in sorted(base) if fid in cur and base[fid]["status"] != cur[fid]["status"]]
     if changed:
-        lines += ["| Fixture | Baseline | Current | |", "|---|---|---|---|"]
+        head = "| Fixture | Baseline | Current | |" + (" Δ pass rate (95%) |" if with_intervals else "")
+        lines += [head, "|---|---|---|---|" + ("---|" if with_intervals else "")]
         for fid in changed:
-            regression = baseline[fid] == "pass"
+            regression = base[fid]["status"] == "pass"
             regressed |= regression
-            label = "regression" if regression else ("improvement" if current[fid] == "pass" else "changed")
-            lines.append(f"| {fid} | {baseline[fid]} | {current[fid]} | {label} |")
-    for fid in sorted(set(current) - set(baseline)):
-        regression = current[fid] != "pass"
+            label = "regression" if regression else ("improvement" if cur[fid]["status"] == "pass" else "changed")
+            row = f"| {fid} | {base[fid]['status']} | {cur[fid]['status']} | {label} |"
+            if with_intervals:
+                row += f" {_diff_cell(base[fid], cur[fid])} |"
+            lines.append(row)
+    for fid in sorted(set(cur) - set(base)):
+        regression = cur[fid]["status"] != "pass"
         regressed |= regression
-        lines.append(f"- new fixture `{fid}`: {current[fid]}" + (" (regression)" if regression else ""))
-    for fid in sorted(set(baseline) - set(current)):
-        lines.append(f"- removed fixture `{fid}` (was {baseline[fid]})")
+        lines.append(f"- new fixture `{fid}`: {cur[fid]['status']}" + (" (regression)" if regression else ""))
+    for fid in sorted(set(base) - set(cur)):
+        lines.append(f"- removed fixture `{fid}` (was {base[fid]['status']})")
+    for fid in sorted(set(base) & set(cur)):
+        if base[fid].get("sha256") and cur[fid].get("sha256") and base[fid]["sha256"] != cur[fid]["sha256"]:
+            lines.append(f"- fixture `{fid}` changed since the baseline "
+                         f"(v{base[fid].get('version')} -> v{cur[fid].get('version')}); statuses are not comparable")
+    if with_intervals and min(repeats) < FEW_TRIALS:
+        lines.append(f"- intervals over {repeats[0]} and {repeats[1]} attempts: "
+                     "too few trials for an interval to mean much")
     if not lines:
-        lines.append(f"No status changes across {len(current)} fixture(s).")
+        lines.append(f"No status changes across {len(cur)} fixture(s).")
     return lines, regressed
+
+
+def _diff_cell(base: dict[str, Any], cur: dict[str, Any]) -> str:
+    try:
+        p1, n1, p2, n2 = int(cur["passes"]), int(cur["attempts"]), int(base["passes"]), int(base["attempts"])
+    except (KeyError, TypeError, ValueError):
+        return "n/a"
+    if not n1 or not n2:
+        return "n/a"
+    diff = p1 / n1 - p2 / n2
+    return f"{diff:+.2f} ({format_interval(newcombe_diff(p1, n1, p2, n2))})"
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
     try:
-        baseline, current = _statuses(args.baseline), _statuses(args.current)
+        baseline, current = _load_report(args.baseline), _load_report(args.current)
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        print(f"report error: {exc}", file=sys.stderr)
-        return 2
+        raise CliError(f"report error: {exc}") from exc
+    conflicts = identity_conflicts(baseline, current)
+    if conflicts and not args.allow_identity_change:
+        raise CliError("identity mismatch: the reports come from different agents (" + "; ".join(conflicts)
+                       + "); pass --allow-identity-change to compare them anyway")
+    if conflicts:
+        print("note: comparing different agents (" + "; ".join(conflicts) + ")")
     lines, regressed = compare_reports(baseline, current)
     print("\n".join(lines))
     print("\nRESULT: regression" if regressed else "\nRESULT: no regression")
     return 1 if regressed else 0
 
 
+COMMANDS = {"run": cmd_run, "validate": cmd_validate, "compare": cmd_compare, "doctor": cmd_doctor,
+            "suite": cmd_suite, "list": cmd_list}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return {"run": cmd_run, "validate": cmd_validate, "compare": cmd_compare}[args.command](args)
+    try:
+        return COMMANDS[args.command](args)
+    except CliError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001 - the harness itself must never dump a traceback on the user
+        if getattr(args, "verbose", False):
+            traceback.print_exc()
+        print(f"harness error: {type(exc).__name__}: {exc} (re-run with --verbose for the traceback)",
+              file=sys.stderr)
+        return 2

@@ -16,12 +16,11 @@ from agent_eval import __version__
 from agent_eval.fixtures import Fixture
 from agent_eval.judge import HARD, SOFT, Verdict
 from agent_eval.redact import redact, redact_tool_outputs
-from agent_eval.stats import format_interval, summarize, wilson
+from agent_eval.stats import FEW_TRIALS, format_interval, summarize, wilson
 from agent_eval.transcript import Finding, Transcript
 
 STATUS_ORDER = ("pass", "blocked", "partial", "fail", "error")  # ascending severity
 FAILING_STATUSES = ("fail", "error")  # what makes `run` exit 1 (plus partial under --strict)
-FEW_TRIALS = 6  # below this, an interval is printed with a warning
 
 
 @dataclass
