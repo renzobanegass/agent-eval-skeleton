@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/) with a `0.x` caveat: until 1.0 a
 minor bump may change the contract, and the changelog says exactly where.
 
+## [Unreleased]
+
+### Added
+
+- A terminal demo (`docs/demo.gif`, regenerated from `docs/demo.tape` with
+  vhs) at the top of the README.
+- `.github/workflows/publish.yml`: on a published GitHub release, builds the
+  sdist and wheel and uploads them to PyPI through trusted publishing (OIDC,
+  no stored token). `CONTRIBUTING.md` describes the one-time setup.
+
 ## [0.3.0] — 2026-12-05
 
 ### Added
@@ -151,6 +161,7 @@ minor bump may change the contract, and the changelog says exactly where.
   `publish_invalid`, `duplicate_answer`, `unexpected_card`), seven fixtures
   (three refusals), tests, `.github/workflows/evals.yml`.
 
+[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/dc54b36...v0.3.0
 [0.2.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/453f25b...dc54b36
 [0.1.0]: https://github.com/renzobanegass/agent-eval-skeleton/commit/453f25b

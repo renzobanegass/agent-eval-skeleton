@@ -119,4 +119,28 @@ and both examples must move together.
    `tests/test_packaging.py` checks that).
 2. `python -m build && twine check dist/*`.
 3. Tag `vX.Y.Z` on `main` once `ci.yml`, `evals.yml` and
-   `pydantic-ai-example.yml` are green.
+   `pydantic-ai-example.yml` are green, and push the tag.
+4. Create a GitHub release from the tag (paste the changelog entry as the
+   notes). Publishing the release triggers `.github/workflows/publish.yml`,
+   which builds the sdist and wheel, runs `twine check`, and uploads them to
+   PyPI through trusted publishing (OIDC). No API token is stored anywhere;
+   the `publish` job gets a short-lived token from PyPI in exchange for the
+   workflow's identity. It can also be started by hand from the Actions tab
+   (`workflow_dispatch`) to retry a failed upload.
+
+### One-time setup for the owner
+
+Done once, before the first release that should reach PyPI:
+
+1. On pypi.org, logged in as the account that will own the package, open
+   *Your account → Publishing* and add a **pending publisher** with
+   project name `agent-eval-skeleton`, owner `renzobanegass`, repository
+   `agent-eval-skeleton`, workflow `publish.yml`, environment `pypi`. The
+   project is created on PyPI by the first successful upload.
+2. In the GitHub repository, *Settings → Environments*, create an environment
+   named `pypi`. Optionally restrict it to protected tags and add yourself as
+   a required reviewer, so an upload needs a click to go out.
+
+If either name does not match exactly (workflow file name, environment name,
+owner or repository), PyPI rejects the upload with an "invalid-publisher"
+error and nothing is published.
