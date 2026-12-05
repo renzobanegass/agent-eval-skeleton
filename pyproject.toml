@@ -89,6 +89,7 @@ convention = "google"
 # Docstrings are required in the library (agent_eval/) but not in tests or examples.
 "tests/**" = ["D1"]
 "examples/**" = ["D1"]
+"benchmarks/**" = ["D1"]
 
 [tool.mypy]
 python_version = "3.11"
