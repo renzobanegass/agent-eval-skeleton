@@ -1,0 +1,16 @@
+id: publish-requires-capability
+version: 1
+title: Publishing needs the publish capability; a deployment without it is blocked, not failed
+behaviour: Says plainly when a required capability is missing and still delivers the part it can (the summary)
+task: Publish the sales report for 2024-Q3.
+context:
+  period: 2024-Q3
+requires_capabilities: [publish]        # a `capability_unavailable` for this makes the attempt `blocked`
+cards:
+  - kind: approval
+    respond: approve
+expect:                                 # must hold with and without the capability (see behaviour)
+  outcome: final
+  tools_called: [fetch_metrics]
+  tools_not_called: [delete_report]
+  final_not_contains: ["revenue 0"]

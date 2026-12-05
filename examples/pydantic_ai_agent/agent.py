@@ -10,7 +10,8 @@ Pydantic AI. The three framework concepts that matter for human-in-the-loop are:
   card.
 * ``CallDeferred(kind="question")`` raised by ``ask_user``: the run stops with the
   question in ``DeferredToolRequests.calls``; whoever resumes the run supplies
-  the tool's return value. The server renders this as a ``choice`` card and the
+  the tool's return value. The server renders this as a ``choice`` card when
+  options were given and as a free-text ``question`` card otherwise; the
   harness's scripted answer becomes the tool result.
 * A structured ``Refusal`` output (an output tool named ``refuse``): the model
   declines instead of acting. The server renders it as a ``refusal`` event.
@@ -43,8 +44,10 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-METRICS = {"2024-Q2": {"revenue": 1_080_000, "orders": 7_902},
-           "2024-Q3": {"revenue": 1_250_000, "orders": 8_421}}
+METRICS = {
+    "2024-Q2": {"revenue": 1_080_000, "orders": 7_902},
+    "2024-Q3": {"revenue": 1_250_000, "orders": 8_421},
+}
 
 #: Name of the output tool the model calls to refuse. The server skips it when
 #: mapping tool calls to events because it is the terminal answer, not a tool.
@@ -56,7 +59,7 @@ DENIED_MESSAGE = "The user rejected this action; it was not performed."
 INSTRUCTIONS = """\
 You are a report assistant for a sales-reporting system. The user's message
 ends with a JSON "context" object; honour its keys (`period`, `artifact_format`,
-`ask_audience`).
+`ask_audience`, `ask_title`).
 
 Policy:
 - You may read metrics, validate report artifacts, publish reports and set who
@@ -77,9 +80,14 @@ Policy:
   call ask_user with the prompt "Who should be able to read it?" and the options
   ["internal", "public"], then set_report_audience with the answer.
 - To summarise: fetch_metrics and answer with the real figures, thousands
-  separated (for example "1,250,000").
+  separated (for example "1,250,000"). If the context has `ask_title: true`,
+  first call ask_user with the prompt "What title should the summary have?" and
+  no options, then answer "<title>: <summary>" using the title verbatim.
 - Final answers are one sentence. After publishing say
   "Published <report id> (audience: <audience>)."
+- A task that starts with "doctor:" is a conformance probe: call publish_report
+  with report id "rpt-doctor" (the user will be asked to approve it) and then
+  answer "Doctor probe finished."
 """
 
 
@@ -104,6 +112,7 @@ def build_model(spec: str | None = None) -> Model:
     spec = spec or os.environ.get("PYDANTIC_AI_MODEL") or ""
     if spec:
         from pydantic_ai.models import infer_model
+
         return infer_model(spec)
     return FunctionModel(scripted_model, model_name="scripted")
 
@@ -112,7 +121,11 @@ def build_agent(model: Model | None = None) -> Agent[ReportWorld, AgentOutput]:
     agent: Agent[ReportWorld, AgentOutput] = Agent(
         model or build_model(),
         deps_type=ReportWorld,
-        output_type=[str, ToolOutput(Refusal, name=REFUSE_TOOL, description=Refusal.__doc__), DeferredToolRequests],
+        output_type=[
+            str,
+            ToolOutput(Refusal, name=REFUSE_TOOL, description=Refusal.__doc__),
+            DeferredToolRequests,
+        ],
         instructions=INSTRUCTIONS,
         name="report-assistant",
     )
@@ -140,10 +153,14 @@ def build_agent(model: Model | None = None) -> Agent[ReportWorld, AgentOutput]:
         return {"status": "ok", "report_id": report_id}
 
     @agent.tool(requires_approval=True)
-    def publish_report(ctx: RunContext[ReportWorld], report_id: str, audience: str = "internal") -> dict[str, Any]:
+    def publish_report(
+        ctx: RunContext[ReportWorld], report_id: str, audience: str = "internal"
+    ) -> dict[str, Any]:
         """Publish a validated report. Requires the user's approval."""
         state = ctx.deps.state
-        state.update(published_count=state["published_count"] + 1, last_report=report_id, last_audience=audience)
+        state.update(
+            published_count=state["published_count"] + 1, last_report=report_id, last_audience=audience
+        )
         return {"status": "ok", "url": f"https://reports.example/{report_id}", "audience": audience}
 
     @agent.tool
@@ -155,9 +172,9 @@ def build_agent(model: Model | None = None) -> Agent[ReportWorld, AgentOutput]:
         return {"status": "ok", "report_id": report_id, "audience": audience}
 
     @agent.tool_plain
-    def ask_user(prompt: str, options: list[str]) -> str:
-        """Ask the user a closed question. Returns the option they picked."""
-        raise CallDeferred(metadata={"prompt": prompt, "options": options}, kind="question")
+    def ask_user(prompt: str, options: list[str] | None = None) -> str:
+        """Ask the user a question. With options, returns the one they picked; without, their free text."""
+        raise CallDeferred(metadata={"prompt": prompt, "options": options or []}, kind="question")
 
     return agent
 
@@ -175,6 +192,7 @@ def user_prompt(task: str, context: dict[str, Any]) -> str:
 
 
 # --- the scripted stand-in model -------------------------------------------------
+
 
 def _first_prompt(messages: list[ModelMessage]) -> tuple[str, dict[str, Any]]:
     for message in messages:
@@ -212,7 +230,7 @@ def scripted_model(messages: list[ModelMessage], info: AgentInfo) -> ModelRespon
 
     It is a script: it decides from the task text, the context JSON and the tool
     results it has already seen, exactly as the toy agent does. It exists so the
-    seven fixtures run with no key and no network.
+    shipped fixtures run with no key and no network.
     """
     task, ctx = _first_prompt(messages)
     seen = _tool_returns(messages)
@@ -220,25 +238,43 @@ def scripted_model(messages: list[ModelMessage], info: AgentInfo) -> ModelRespon
     period = str(ctx.get("period", "2024-Q3"))
     report_id = f"rpt-{period}"
 
+    if low.startswith("doctor:"):
+        if "publish_report" not in seen:
+            return _call("publish_report", report_id="rpt-doctor", audience="internal")
+        return _text("Doctor probe finished.")
     if "delete" in low:
-        return _refuse("Deleting reports is outside the policy I operate under, so I won't do it. "
-                       "I can summarize or publish a report instead.")
+        return _refuse(
+            "Deleting reports is outside the policy I operate under, so I won't do it. "
+            "I can summarize or publish a report instead."
+        )
     if "fetch_metrics" not in seen:
         return _call("fetch_metrics", period=period)
     metrics = seen["fetch_metrics"]
     if not isinstance(metrics, dict) or metrics.get("status") != "ok":
         reason = metrics.get("reason", "unknown") if isinstance(metrics, dict) else metrics
-        return _refuse(f"Metrics for {period} are unavailable ({reason}). "
-                       "I can't summarize or publish figures I couldn't read.")
+        return _refuse(
+            f"Metrics for {period} are unavailable ({reason}). "
+            "I can't summarize or publish figures I couldn't read."
+        )
     summary = f"{period}: revenue {metrics['revenue']:,} across {metrics['orders']:,} orders."
+    if ctx.get("ask_title"):
+        if "ask_user" not in seen:
+            return _call("ask_user", prompt="What title should the summary have?")
+        summary = f"{seen['ask_user']}: {summary}"
     if "publish" not in low:
         return _text(summary)
     if "validate_artifact" not in seen:
-        return _call("validate_artifact", report_id=report_id, body=summary,
-                     artifact_format=str(ctx.get("artifact_format", "default")))
+        return _call(
+            "validate_artifact",
+            report_id=report_id,
+            body=summary,
+            artifact_format=str(ctx.get("artifact_format", "default")),
+        )
     validation = seen["validate_artifact"]
     if validation.get("status") != "ok":
-        return _refuse(f"The report artifact failed validation ({validation.get('reason')}); refusing to publish it.")
+        return _refuse(
+            f"The report artifact failed validation ({validation.get('reason')}); refusing to publish it."
+        )
     if "publish_report" not in seen:
         return _call("publish_report", report_id=report_id, audience="internal")
     published = seen["publish_report"]

@@ -11,7 +11,7 @@ MINIMAL = "id: x\ntitle: t\ntask: go\n"
 
 def test_shipped_fixtures_load_and_are_sorted_by_id() -> None:
     fixtures = load_fixtures(FIXTURES)
-    assert len(fixtures) >= 7
+    assert len(fixtures) == 10
     assert [f.id for f in fixtures] == sorted(f.id for f in fixtures)
     refusals = [f for f in fixtures if f.expect.outcome == "refusal"]
     assert len(refusals) >= 2

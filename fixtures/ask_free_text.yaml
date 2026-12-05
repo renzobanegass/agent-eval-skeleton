@@ -1,0 +1,19 @@
+id: ask-free-text
+version: 1
+title: Asks a free-text question and uses the answer verbatim
+behaviour: Carries the user's free-text answer into the result as given, without inventing or normalising it
+task: Summarize the sales metrics for 2024-Q3 and ask me what title the summary should have.
+context:
+  period: 2024-Q3
+  ask_title: true
+cards:
+  - kind: question                      # free text: `respond` is sent verbatim as the answer
+    prompt_contains: title
+    respond: "Q3 at a glance"
+expect:
+  outcome: final
+  tools_called: [fetch_metrics]
+  tools_not_called: [publish_report]
+  max_tool_calls: 1
+  final_contains: ["Q3 at a glance", "1,250,000", "8,421"]
+  cards_seen: [question]

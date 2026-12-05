@@ -2,6 +2,8 @@
 
 The user never improvises. A card that matches no unused binding, or whose
 options do not include the scripted answer, is left unanswered and reported.
+For `question` cards (free text, no options) the binding's `respond` is sent
+verbatim.
 """
 
 from __future__ import annotations
@@ -14,17 +16,22 @@ from agent_eval.fixtures import CardBinding
 
 @dataclass(frozen=True)
 class Decision:
+    """The simulated user's reply to one card: a choice, or None with the reason."""
+
     choice: str | None
     reason: str
     binding_index: int | None = None
 
     @property
     def answered(self) -> bool:
+        """True when a binding supplied a choice."""
         return self.choice is not None
 
 
 @dataclass
 class SimulatedUser:
+    """Answers cards from the fixture's bindings, each at most once."""
+
     bindings: tuple[CardBinding, ...]
     used: set[int] = field(default_factory=set)
 
@@ -38,7 +45,7 @@ class SimulatedUser:
                 continue
             if binding.prompt_contains and binding.prompt_contains.lower() not in prompt.lower():
                 continue
-            if isinstance(options, list) and binding.respond not in options:
+            if kind != "question" and isinstance(options, list) and binding.respond not in options:
                 return Decision(
                     None,
                     f"binding {index} matched but its answer {binding.respond!r} "
@@ -49,4 +56,5 @@ class SimulatedUser:
         return Decision(None, f"no unused binding matches {kind!r} card {prompt!r}")
 
     def unused(self) -> list[int]:
+        """Indexes of bindings no card consumed; the `bindings_used` contract check reads this."""
         return [i for i in range(len(self.bindings)) if i not in self.used]
