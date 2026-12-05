@@ -4,27 +4,36 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   pydantic-ai-example:
     runs-on: ubuntu-latest
     env:
       PYDANTIC_AI_NO_BANNER: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+          cache: pip
       - name: Install
-        run: pip install -e ".[dev,pydantic]"
+        run: python -m pip install -e ".[dev,pydantic]"
       - name: Test the example end to end (scripted model, no network)
         run: pytest -q tests/test_pydantic_ai_example.py
       - name: Start the Pydantic AI example agent
         run: |
           python -m examples.pydantic_ai_agent --port 8766 &
-          sleep 2
+          for _ in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:8766/health >/dev/null 2>&1 && break
+            sleep 0.5
+          done
       - name: Run the suite with the rubric judge (no secrets needed)
         run: python -m agent_eval run --agent-url http://127.0.0.1:8766 --fixtures fixtures/ --report out/pydantic-ai --no-llm-judge
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: pydantic-ai-eval-report
