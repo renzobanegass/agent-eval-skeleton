@@ -1,135 +1,371 @@
 """Drive one fixture against the agent: start, poll, answer bound cards, record, judge.
 
-Two durability probes live here as well. Every run is re-fetched from `after=0`
-once it is done (`Transcript.replay`), and a fixture that opts into the
-`retry_card_answer` fault has each card answer re-sent once, as a client retry
-would, at the next point where the agent is quiet (its next card or its end).
+The runner never crashes the suite on the agent's behalf. Anything the agent
+does outside the contract becomes a finding on the transcript and an `error`
+attempt: `agent_error` (the agent could not be reached), `contract_violation`
+(wrong shapes: non-list events, an event without an integer seq or a string
+type, a card without card_id, state without a string status) and
+`agent_exception` (an in-process agent raised; the finding carries the type,
+the message and the last three frames, also stored in `transcript.exception`).
+
+`transcript.ended` is one of: `done` (the agent reported done), `timeout`,
+`unexpected_card` (a card no binding answers), `error` (one of the findings
+above) or `halted_by_harness` (the agent rejected a legitimate answer, so the
+run could not continue). Events delivered again with an already-seen seq are
+ignored and reported as a `duplicate_delivery` finding.
+
+Two durability faults live here. `retry_card_answer` re-sends each accepted
+card answer once, identically; `retry_card_answer_conflicting` re-sends it with
+a different choice. Both happen at the next point where the agent is quiet (its
+next card or its end) and are recorded under `transcript.retries` as
+`{card_id, choice, kind, rejected, reaction, extra_event_seqs}`, where
+`rejected` means "the retry changed nothing": a `CardNotPending` (409), or for
+identical retries also an `already_answered` reply. The contract checks
+(agent_eval/contract.py) grade the records.
 """
 
 from __future__ import annotations
 
 import time
+import traceback
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from agent_eval.fixtures import Fixture
 from agent_eval.judge import Judge
-from agent_eval.protocol import Agent, AgentError, AgentRun, CardNotPending
+from agent_eval.protocol import (
+    Agent,
+    AgentError,
+    AgentRun,
+    CardNotFound,
+    CardNotPending,
+    ContractViolation,
+    InvalidChoice,
+)
 from agent_eval.report import AttemptResult, FixtureResult, decide_status
 from agent_eval.simulated_user import SimulatedUser
 from agent_eval.transcript import Finding, Transcript
 
 RETRY_FAULT = "retry_card_answer"
+CONFLICT_FAULT = "retry_card_answer_conflicting"
+ENDED = ("done", "timeout", "unexpected_card", "error", "halted_by_harness")
+ERROR_FINDINGS = ("agent_error", "contract_violation", "agent_exception")
 
 
 @dataclass(frozen=True)
 class RunOptions:
+    """Timing knobs: overall timeout, poll interval and the settle window after a retry."""
+
     timeout: float = 30.0
     poll_interval: float = 0.05
     settle: float = 0.2  # how long to watch for stray events after an injected retry
 
 
-def _ingest(transcript: Transcript, events: list[dict[str, Any]], seen: int) -> int:
+# -- shape validation ---------------------------------------------------------------
+
+
+def _brief(value: Any, limit: int = 120) -> str:
+    text = repr(value)
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def _validated_events(result: Any) -> tuple[list[dict[str, Any]], bool]:
+    """The (events, done) pair from `events()`, or a ContractViolation naming what is wrong."""
+    if not isinstance(result, tuple) or len(result) != 2:
+        raise ContractViolation(f"events() must return (events, done), got {_brief(result)}")
+    events, done = result
+    if not isinstance(events, list):
+        raise ContractViolation(f"events() returned {type(events).__name__} instead of a list of events")
     for event in events:
+        if not isinstance(event, dict):
+            raise ContractViolation(f"event is not a JSON object: {_brief(event)}")
+        seq = event.get("seq")
+        if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
+            raise ContractViolation(f"event without a positive integer seq: {_brief(event)}")
+        if not isinstance(event.get("type"), str):
+            raise ContractViolation(f"event without a string type: {_brief(event)}")
+        if event["type"] == "card" and not isinstance(event.get("card_id"), str):
+            raise ContractViolation(f"card event without a string card_id: {_brief(event)}")
+    return events, bool(done)
+
+
+def _ingest(
+    transcript: Transcript, events: list[dict[str, Any]], seen: int
+) -> tuple[list[dict[str, Any]], int]:
+    """Append the events not seen yet; ignore (and report) re-deliveries of seen seqs."""
+    fresh: list[dict[str, Any]] = []
+    duplicates: list[int] = []
+    for event in events:
+        seq = int(event["seq"])
+        if seq <= seen:
+            duplicates.append(seq)
+            continue
         transcript.events.append(event)
-        seen = max(seen, int(event.get("seq", seen)))
-    return seen
+        fresh.append(event)
+        seen = seq
+    if duplicates:
+        transcript.findings.append(
+            Finding(
+                "duplicate_delivery",
+                f"seq {duplicates} arrived at or below the last seen seq ({seen}); ignored",
+            )
+        )
+    return fresh, seen
 
 
-def _retry_answer(run: AgentRun, transcript: Transcript, card_id: str, choice: str,
-                  seen: int, options: RunOptions) -> int:
+def _poll(run: AgentRun, transcript: Transcript, seen: int) -> tuple[list[dict[str, Any]], bool, int]:
+    events, done = _validated_events(run.events(after=seen))
+    fresh, seen = _ingest(transcript, events, seen)
+    return fresh, done, seen
+
+
+# -- faults -------------------------------------------------------------------------
+
+
+def _other_choice(card: dict[str, Any], choice: str) -> str | None:
+    """A different answer for the conflicting retry: another option, or altered free text."""
+    if card.get("kind") == "question":
+        return choice + "-x"
+    options = card.get("options")
+    if isinstance(options, list):
+        return next((str(o) for o in options if str(o) != choice), None)
+    return None
+
+
+def _inject_retry(
+    run: AgentRun,
+    transcript: Transcript,
+    kind: str,
+    card_id: str,
+    choice: str,
+    seen: int,
+    options: RunOptions,
+) -> int:
     """Re-send an answer the agent already accepted, then watch for events it should not emit."""
     try:
         reply = run.answer(card_id, choice)
-        rejected, reaction = reply.get("status") == "rejected", f"accepted: {reply}"
     except CardNotPending as exc:
         rejected, reaction = True, f"rejected: {exc}"
+    except (CardNotFound, InvalidChoice) as exc:
+        rejected, reaction = False, f"rejected with the wrong error ({type(exc).__name__}): {exc}"
+    else:
+        status = reply.get("status") if isinstance(reply, dict) else None
+        if status == "already_answered":
+            rejected, reaction = kind == "identical", f"already_answered: {reply}"
+        else:
+            rejected, reaction = False, f"accepted: {reply}"
     extra: list[dict[str, Any]] = []
     end = time.monotonic() + options.settle
     while True:
-        events, _ = run.events(after=seen)
-        extra.extend(events)
-        seen = _ingest(transcript, events, seen)
+        fresh, _, seen = _poll(run, transcript, seen)
+        extra.extend(fresh)
         if time.monotonic() > end:
             break
         time.sleep(options.poll_interval)
-    transcript.retries.append({"card_id": card_id, "choice": choice, "rejected": rejected,
-                               "reaction": reaction, "extra_event_seqs": [e.get("seq") for e in extra]})
+    transcript.retries.append(
+        {
+            "card_id": card_id,
+            "choice": choice,
+            "kind": kind,
+            "rejected": rejected,
+            "reaction": reaction,
+            "extra_event_seqs": [e["seq"] for e in extra],
+        }
+    )
     return seen
 
 
-def record_run(agent: Agent, fixture: Fixture, options: RunOptions) -> Transcript:
-    """Run the fixture to completion (or to the first unexpected card) and record it."""
-    transcript = Transcript(fixture_id=fixture.id, task=fixture.task)
-    user = SimulatedUser(fixture.cards)
-    inject_retry = RETRY_FAULT in fixture.faults
+# -- the run loop -------------------------------------------------------------------
+
+
+def _timeout_detail(transcript: Transcript, timeout: float) -> str:
+    terminals = transcript.terminal_events()
+    if terminals:
+        last = terminals[-1]
+        return (
+            f"terminal event {last.get('type')!r} (seq {last.get('seq')}) was seen but the agent "
+            f"never reported done within {timeout}s"
+        )
+    return f"no terminal event within {timeout}s"
+
+
+def _record_state(run: AgentRun, transcript: Transcript) -> None:
+    final = run.state()
+    if not isinstance(final, dict):
+        raise ContractViolation(f"state() must return a JSON object, got {_brief(final)}")
+    status = final.get("status")
+    if not isinstance(status, str):
+        raise ContractViolation(f"state() returned no string 'status': {_brief(final)}")
+    state = final.get("state", {})
+    if not isinstance(state, dict):
+        raise ContractViolation(f"state() returned {type(state).__name__} for 'state' instead of an object")
+    transcript.status = status
+    transcript.state = state
+    identity = final.get("identity")
+    transcript.identity = identity if isinstance(identity, dict) else {}
+    terminal = final.get("terminal")
+    transcript.terminal_flag = terminal if isinstance(terminal, bool) else None
+
+
+def _answer_card(
+    run: AgentRun,
+    transcript: Transcript,
+    user: SimulatedUser,
+    card: dict[str, Any],
+    seen: int,
+    fixture: Fixture,
+    planned: list[tuple[str, str, str]],
+) -> bool:
+    """Answer one card with the bound choice. False when the run cannot continue."""
+    decision = user.decide(card)
+    if not decision.answered or decision.choice is None:
+        transcript.findings.append(
+            Finding(
+                "unexpected_card",
+                f"{card.get('kind')} card {str(card.get('prompt', ''))!r} left unanswered: {decision.reason}",
+            )
+        )
+        transcript.ended = "unexpected_card"
+        return False
+    card_id, choice = str(card["card_id"]), decision.choice
     try:
-        run = agent.start(fixture.task, fixture.context)
-        transcript.run_id = run.run_id
-        deadline = time.monotonic() + options.timeout
-        seen = 0
-        pending_retry: tuple[str, str] | None = None
-        while True:
-            events, done = run.events(after=seen)
-            seen = _ingest(transcript, events, seen)
-            card = next((e for e in events if e.get("type") == "card"), None)
-            if pending_retry and (card or done):
-                # The agent is quiet (at a card or finished): a retry now must change nothing.
-                seen = _retry_answer(run, transcript, *pending_retry, seen, options)
-                pending_retry = None
-            if card is not None:
-                decision = user.decide(card)
-                if not decision.answered:
-                    transcript.findings.append(Finding(
-                        "unexpected_card",
-                        f"{card.get('kind')} card {str(card.get('prompt', ''))!r} left unanswered: {decision.reason}",
-                    ))
-                    transcript.ended = "unexpected_card"
-                    break
-                card_id, choice = str(card["card_id"]), decision.choice or ""
-                run.answer(card_id, choice)
-                transcript.answers.append({"card_id": card["card_id"], "choice": choice,
-                                           "binding": decision.binding_index})
-                if inject_retry:
-                    pending_retry = (card_id, choice)
-            if done:
-                transcript.ended = "done"
+        reply = run.answer(card_id, choice)
+    except (CardNotFound, CardNotPending, InvalidChoice) as exc:
+        transcript.findings.append(
+            Finding(
+                "answer_rejected", f"the agent rejected the bound answer {choice!r} to card {card_id}: {exc}"
+            )
+        )
+        transcript.ended = "halted_by_harness"
+        return False
+    if not isinstance(reply, dict):
+        raise ContractViolation(f"answer() must return a JSON object, got {_brief(reply)}")
+    transcript.answers.append(
+        {"card_id": card_id, "choice": choice, "binding": decision.binding_index, "seen": seen}
+    )
+    if RETRY_FAULT in fixture.faults:
+        planned.append(("identical", card_id, choice))
+    if CONFLICT_FAULT in fixture.faults:
+        other = _other_choice(card, choice)
+        if other is not None:
+            planned.append(("conflicting", card_id, other))
+    return True
+
+
+def _drive(agent: Agent, fixture: Fixture, options: RunOptions, transcript: Transcript) -> None:
+    user = SimulatedUser(fixture.cards)
+    run = agent.start(fixture.task, fixture.context)
+    run_id = getattr(run, "run_id", None)
+    if not isinstance(run_id, str) or not run_id:
+        raise ContractViolation("start() returned a run without a string run_id")
+    transcript.run_id = run_id
+    deadline = time.monotonic() + options.timeout
+    seen = 0
+    planned: list[tuple[str, str, str]] = []  # retries to inject once the agent is quiet
+    while True:
+        fresh, done, seen = _poll(run, transcript, seen)
+        # One card per poll: the agent must block on it, so a second card (or any event after it)
+        # in the same batch is a contract violation that `single_pending_card` reports; it is not answered.
+        cards = [e for e in fresh if e["type"] == "card"]
+        if planned and (cards or done):
+            # The agent is quiet (at a card or finished): a retry now must change nothing.
+            for kind, card_id, choice in planned:
+                seen = _inject_retry(run, transcript, kind, card_id, choice, seen, options)
+            planned = []
+        if done:
+            transcript.ended = "done"
+            break
+        if cards:
+            if not _answer_card(run, transcript, user, cards[0], seen, fixture, planned):
                 break
-            if time.monotonic() > deadline:
-                transcript.findings.append(Finding("timeout", f"no terminal event within {options.timeout}s"))
-                transcript.ended = "timeout"
-                break
-            time.sleep(options.poll_interval)
-        final = run.state()
-        transcript.status = str(final.get("status"))
-        state = final.get("state", {})
-        transcript.state = state if isinstance(state, dict) else {}
-        if transcript.ended == "done":
-            transcript.replay, _ = run.events(after=0)
+            continue
+        if time.monotonic() > deadline:
+            transcript.findings.append(Finding("timeout", _timeout_detail(transcript, options.timeout)))
+            transcript.ended = "timeout"
+            break
+        time.sleep(options.poll_interval)
+    _record_state(run, transcript)
+    if transcript.ended == "done":
+        transcript.replay, _ = _validated_events(run.events(after=0))
+
+
+def _probe_health(agent: Agent) -> dict[str, Any]:
+    probe = getattr(agent, "health", None)
+    if not callable(probe):
+        return {}
+    health = probe()
+    if not isinstance(health, dict):
+        raise ContractViolation(f"health() must return a JSON object, got {_brief(health)}")
+    return health
+
+
+def describe_exception(exc: BaseException, frames: int = 3) -> dict[str, Any]:
+    """type, message and the innermost `frames` frames (file name, line, function, source)."""
+    stack = traceback.extract_tb(exc.__traceback__)[-frames:]
+    return {
+        "type": type(exc).__name__,
+        "message": str(exc),
+        "frames": [
+            f"{Path(f.filename).name}:{f.lineno} in {f.name}" + (f": {f.line}" if f.line else "")
+            for f in stack
+        ],
+    }
+
+
+def record_run(agent: Agent, fixture: Fixture, options: RunOptions) -> Transcript:
+    """Run the fixture to completion (or to the first unexpected card) and record it.
+
+    Never raises on the agent's behalf: see the module docstring for the findings.
+    """
+    transcript = Transcript(fixture_id=fixture.id, task=fixture.task)
+    try:
+        transcript.health = _probe_health(agent)
+        _drive(agent, fixture, options, transcript)
+    except ContractViolation as exc:
+        transcript.findings.append(Finding("contract_violation", str(exc)))
+        transcript.ended = "error"
     except AgentError as exc:
         transcript.findings.append(Finding("agent_error", str(exc)))
+        transcript.ended = "error"
+    except Exception as exc:  # noqa: BLE001 - the agent's own code failed; record it, never crash the suite
+        transcript.exception = describe_exception(exc)
+        frames = " > ".join(transcript.exception["frames"])
+        transcript.findings.append(
+            Finding("agent_exception", f"{type(exc).__name__}: {exc}; innermost frames: {frames}")
+        )
         transcript.ended = "error"
     return transcript
 
 
-def run_attempt(agent: Agent, fixture: Fixture, judges: list[Judge], options: RunOptions,
-                attempt: int = 1) -> AttemptResult:
+def run_attempt(
+    agent: Agent, fixture: Fixture, judges: list[Judge], options: RunOptions, attempt: int = 1
+) -> AttemptResult:
+    """Record one run of the fixture and judge it; `error` attempts are not judged."""
     transcript = record_run(agent, fixture, options)
-    error = next((f.detail for f in transcript.findings if f.kind == "agent_error"), None)
+    error = next((f"{f.kind}: {f.detail}" for f in transcript.findings if f.kind in ERROR_FINDINGS), None)
     verdicts = [judge.judge(fixture, transcript) for judge in judges] if not error else []
-    findings = [f for f in transcript.findings if f.kind != "agent_error"]
+    findings = [f for f in transcript.findings if f.kind not in ERROR_FINDINGS]
     status = decide_status(verdicts, findings, error)
     return AttemptResult(attempt, status, verdicts, findings, error, transcript)
 
 
-def run_fixture(agent: Agent, fixture: Fixture, judges: list[Judge], options: RunOptions,
-                repeat: int = 1) -> FixtureResult:
+def run_fixture(
+    agent: Agent, fixture: Fixture, judges: list[Judge], options: RunOptions, repeat: int = 1
+) -> FixtureResult:
+    """Run the fixture `repeat` times and aggregate the attempts."""
     attempts = [run_attempt(agent, fixture, judges, options, n) for n in range(1, repeat + 1)]
     return FixtureResult(fixture.id, fixture.title, fixture.min_pass_rate, attempts)
 
 
-def run_suite(agent: Agent, fixtures: list[Fixture], judges: list[Judge],
-              options: RunOptions = RunOptions(), repeat: int = 1) -> list[FixtureResult]:
+def run_suite(
+    agent: Agent,
+    fixtures: list[Fixture],
+    judges: list[Judge],
+    options: RunOptions = RunOptions(),
+    repeat: int = 1,
+) -> list[FixtureResult]:
+    """Run every fixture against the agent, in order; the report sorts them later."""
     if repeat < 1:
         raise ValueError("repeat must be at least 1")
     return [run_fixture(agent, fixture, judges, options, repeat) for fixture in fixtures]

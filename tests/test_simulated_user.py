@@ -33,3 +33,21 @@ def test_bindings_are_consumed_in_order_of_match() -> None:
     user = SimulatedUser((CardBinding("approval", "approve"), CardBinding("choice", "internal")))
     assert user.decide(card("choice", "Who?", ["internal", "public"])).binding_index == 1
     assert user.decide(card("approval", "Go?", ["approve", "reject"])).binding_index == 0
+
+
+def test_question_cards_get_the_bound_text_verbatim_without_an_options_check() -> None:
+    user = SimulatedUser((CardBinding("question", "Q3 at a glance", "title"),))
+    decision = user.decide({"type": "card", "card_id": "c1", "kind": "question", "prompt": "What title?"})
+    assert decision.answered and decision.choice == "Q3 at a glance" and decision.binding_index == 0
+    assert not user.decide(
+        {"type": "card", "card_id": "c2", "kind": "question", "prompt": "What title?"}
+    ).answered
+    # A question binding never answers a choice card, and vice versa.
+    assert (
+        not SimulatedUser((CardBinding("question", "x"),)).decide(card("choice", "Pick", ["x", "y"])).answered
+    )
+    assert (
+        not SimulatedUser((CardBinding("choice", "x"),))
+        .decide({"type": "card", "card_id": "c3", "kind": "question", "prompt": "Pick"})
+        .answered
+    )
