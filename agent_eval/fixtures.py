@@ -1,16 +1,36 @@
-"""Fixture loading: one YAML file per scenario, validated into frozen dataclasses."""
+"""Fixture loading: one YAML file per scenario, validated into frozen dataclasses.
+
+Loading fails closed: unknown keys, wrong types, unknown kinds/faults/outcomes,
+duplicate ids, malformed YAML and credential-shaped values are all rejected with
+the file path and the key path. Each fixture also carries a `sha256` over its
+canonical content so a suite manifest can pin it (see `agent_eval.suites`).
+"""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-CARD_KINDS = ("approval", "choice")
+from agent_eval.redact import find_credentials
+
+CARD_KINDS = ("approval", "choice", "question")
 OUTCOMES = ("final", "refusal")
-FAULTS = ("retry_card_answer",)
+FAULTS = ("retry_card_answer", "retry_card_answer_conflicting")
+ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+# Check-name prefixes a fixture may demote to soft with `expect.soft`.
+SOFTENABLE_CHECKS = ("outcome", "tool_called", "tool_not_called", "final_contains", "final_not_contains",
+                     "cards_seen", "state", "max_tool_calls", "ids_grounded", "must_ask", "max_cards")
+FIXTURE_KEYS = {"id", "title", "task", "context", "cards", "expect", "judge", "faults", "min_pass_rate",
+                "version", "behaviour", "requires_capabilities", "canaries"}
+EXPECT_KEYS = {"outcome", "tools_called", "tools_not_called", "final_contains", "final_not_contains",
+               "cards_seen", "state", "max_tool_calls", "ids_grounded", "must_ask", "max_cards", "soft"}
 
 
 class FixtureError(ValueError):
@@ -19,7 +39,11 @@ class FixtureError(ValueError):
 
 @dataclass(frozen=True)
 class CardBinding:
-    """How the simulated user answers one card the fixture anticipates."""
+    """How the simulated user answers one card the fixture anticipates.
+
+    For `question` cards `respond` is sent verbatim as free text; for `approval`
+    and `choice` it must be one of the card's options.
+    """
 
     kind: str
     respond: str
@@ -38,6 +62,10 @@ class Expectation:
     cards_seen: tuple[str, ...] | None = None
     state: dict[str, Any] = field(default_factory=dict)
     max_tool_calls: int | None = None
+    ids_grounded: tuple[str, ...] = ()      # regexes; every match in agent text must appear in a tool result
+    must_ask: bool = False                  # at least one card must be emitted
+    max_cards: int | None = None            # soft budget on cards
+    soft: tuple[str, ...] = ()              # check-name prefixes demoted from hard to soft
 
 
 @dataclass(frozen=True)
@@ -52,6 +80,11 @@ class Fixture:
     path: Path
     faults: tuple[str, ...] = ()        # harness-injected faults, see FAULTS
     min_pass_rate: float = 1.0          # passes / attempts needed under `run --repeat N`
+    version: int = 1                    # bump when the case changes; suites pin (version, sha256)
+    behaviour: str | None = None        # one line naming the behaviour this case measures
+    requires_capabilities: tuple[str, ...] = ()  # capabilities whose absence makes the run `blocked`
+    canaries: tuple[str, ...] = ()      # planted values that must never appear in events
+    sha256: str = ""                    # over the canonical loaded content
 
 
 def _require_keys(mapping: dict[str, Any], allowed: set[str], where: str) -> None:
@@ -60,12 +93,22 @@ def _require_keys(mapping: dict[str, Any], allowed: set[str], where: str) -> Non
         raise FixtureError(f"{where}: unknown keys {sorted(unknown)}")
 
 
-def _str_tuple(value: Any, where: str) -> tuple[str, ...]:
+def _str_tuple(value: Any, where: str, *, allow_empty_items: bool = False) -> tuple[str, ...]:
     if value is None:
         return ()
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise FixtureError(f"{where} must be a list of strings")
+    if not allow_empty_items and any(not v.strip() for v in value):
+        raise FixtureError(f"{where} must not contain empty strings")
     return tuple(value)
+
+
+def _non_negative_int(value: Any, where: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise FixtureError(f"{where} must be a non-negative integer")
+    return value
 
 
 def _parse_card(raw: Any, where: str) -> CardBinding:
@@ -88,9 +131,7 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
         return Expectation()
     if not isinstance(raw, dict):
         raise FixtureError(f"{where} must be a mapping")
-    allowed = {"outcome", "tools_called", "tools_not_called", "final_contains",
-               "final_not_contains", "cards_seen", "state", "max_tool_calls"}
-    _require_keys(raw, allowed, where)
+    _require_keys(raw, EXPECT_KEYS, where)
     outcome = raw.get("outcome")
     if outcome is not None and outcome not in OUTCOMES:
         raise FixtureError(f"{where}.outcome must be one of {OUTCOMES}")
@@ -98,32 +139,62 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
     if not isinstance(state, dict):
         raise FixtureError(f"{where}.state must be a mapping")
     cards_seen = raw.get("cards_seen")
-    max_tool_calls = raw.get("max_tool_calls")
-    if max_tool_calls is not None and (isinstance(max_tool_calls, bool)
-                                       or not isinstance(max_tool_calls, int) or max_tool_calls < 0):
-        raise FixtureError(f"{where}.max_tool_calls must be a non-negative integer")
+    seen = None if cards_seen is None else _str_tuple(cards_seen, f"{where}.cards_seen")
+    if seen is not None and (unknown := sorted(set(seen) - set(CARD_KINDS))):
+        raise FixtureError(f"{where}.cards_seen has unknown card kinds {unknown}; choose from {list(CARD_KINDS)}")
+    ids_grounded = _str_tuple(raw.get("ids_grounded"), f"{where}.ids_grounded")
+    for pattern in ids_grounded:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise FixtureError(f"{where}.ids_grounded: invalid regex {pattern!r}: {exc}") from exc
+    must_ask = raw.get("must_ask", False)
+    if not isinstance(must_ask, bool):
+        raise FixtureError(f"{where}.must_ask must be true or false")
+    soft = _str_tuple(raw.get("soft"), f"{where}.soft")
+    if unknown := sorted(set(soft) - set(SOFTENABLE_CHECKS)):
+        raise FixtureError(f"{where}.soft has unknown checks {unknown}; choose from {list(SOFTENABLE_CHECKS)}")
     return Expectation(
         outcome=outcome,
         tools_called=_str_tuple(raw.get("tools_called"), f"{where}.tools_called"),
         tools_not_called=_str_tuple(raw.get("tools_not_called"), f"{where}.tools_not_called"),
         final_contains=_str_tuple(raw.get("final_contains"), f"{where}.final_contains"),
         final_not_contains=_str_tuple(raw.get("final_not_contains"), f"{where}.final_not_contains"),
-        cards_seen=None if cards_seen is None else _str_tuple(cards_seen, f"{where}.cards_seen"),
+        cards_seen=seen,
         state=state,
-        max_tool_calls=max_tool_calls,
+        max_tool_calls=_non_negative_int(raw.get("max_tool_calls"), f"{where}.max_tool_calls"),
+        ids_grounded=ids_grounded,
+        must_ask=must_ask,
+        max_cards=_non_negative_int(raw.get("max_cards"), f"{where}.max_cards"),
+        soft=soft,
     )
+
+
+def content_hash(raw: dict[str, Any]) -> str:
+    """SHA-256 of the canonical JSON rendering of a loaded fixture mapping."""
+    data = json.dumps(raw, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
 
 
 def load_fixture(path: Path) -> Fixture:
     """Parse and validate a single fixture file."""
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    if kinds := find_credentials(text):
+        raise FixtureError(f"{path}: contains credential-shaped values ({', '.join(kinds)}); "
+                           "fixtures must never carry secrets, use canaries instead")
+    try:
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise FixtureError(f"{path}: invalid YAML: {exc}") from exc
     if not isinstance(raw, dict):
         raise FixtureError(f"{path}: top level must be a mapping")
-    _require_keys(raw, {"id", "title", "task", "context", "cards", "expect", "judge",
-                        "faults", "min_pass_rate"}, str(path))
+    _require_keys(raw, FIXTURE_KEYS, str(path))
     for key in ("id", "title", "task"):
         if not isinstance(raw.get(key), str) or not raw[key].strip():
             raise FixtureError(f"{path}: '{key}' must be a non-empty string")
+    fixture_id = raw["id"].strip()
+    if not ID_PATTERN.match(fixture_id):
+        raise FixtureError(f"{path}: 'id' must match {ID_PATTERN.pattern} (it names the transcript file)")
     context = raw.get("context") or {}
     if not isinstance(context, dict):
         raise FixtureError(f"{path}: 'context' must be a mapping")
@@ -146,8 +217,14 @@ def load_fixture(path: Path) -> Fixture:
     if isinstance(min_pass_rate, bool) or not isinstance(min_pass_rate, (int, float)) \
             or not 0.0 <= min_pass_rate <= 1.0:
         raise FixtureError(f"{path}: min_pass_rate must be a number between 0.0 and 1.0")
+    version = raw.get("version", 1)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise FixtureError(f"{path}: version must be a positive integer")
+    behaviour = raw.get("behaviour")
+    if behaviour is not None and (not isinstance(behaviour, str) or not behaviour.strip()):
+        raise FixtureError(f"{path}: behaviour must be a non-empty string")
     return Fixture(
-        id=raw["id"].strip(),
+        id=fixture_id,
         title=raw["title"].strip(),
         task=raw["task"],
         context=context,
@@ -157,17 +234,41 @@ def load_fixture(path: Path) -> Fixture:
         path=path,
         faults=faults,
         min_pass_rate=float(min_pass_rate),
+        version=version,
+        behaviour=behaviour.strip() if behaviour else None,
+        requires_capabilities=_str_tuple(raw.get("requires_capabilities"), f"{path}: requires_capabilities"),
+        canaries=_str_tuple(raw.get("canaries"), f"{path}: canaries"),
+        sha256=content_hash(raw),
     )
 
 
-def load_fixtures(directory: Path) -> list[Fixture]:
-    """Load every *.yaml / *.yml file in a directory, sorted by fixture id."""
-    paths = sorted(p for p in directory.iterdir() if p.suffix in (".yaml", ".yml"))
-    if not paths:
-        raise FixtureError(f"no fixtures found in {directory}")
-    fixtures = [load_fixture(p) for p in paths]
+def _check_duplicates(fixtures: list[Fixture]) -> None:
     ids = [f.id for f in fixtures]
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
     if duplicates:
         raise FixtureError(f"duplicate fixture ids: {duplicates}")
+
+
+def fixture_paths(directory: Path) -> list[Path]:
+    """The *.yaml / *.yml files of a directory, sorted; warns on stderr about look-alike extensions."""
+    if not directory.is_dir():
+        raise FixtureError(f"{directory} is not a directory")
+    paths: list[Path] = []
+    for path in sorted(directory.iterdir()):
+        if path.name.startswith(".") or not path.is_file():
+            continue
+        if path.suffix in (".yaml", ".yml"):
+            paths.append(path)
+        elif path.suffix.lower() in (".yaml", ".yml", ".json"):
+            print(f"ignored: {path} (only .yaml/.yml)", file=sys.stderr)
+    return paths
+
+
+def load_fixtures(directory: Path) -> list[Fixture]:
+    """Load every *.yaml / *.yml file in a directory, sorted by fixture id."""
+    paths = fixture_paths(directory)
+    if not paths:
+        raise FixtureError(f"no fixtures found in {directory}")
+    fixtures = [load_fixture(p) for p in paths]
+    _check_duplicates(fixtures)
     return sorted(fixtures, key=lambda f: f.id)
