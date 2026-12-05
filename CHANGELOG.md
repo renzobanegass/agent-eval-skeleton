@@ -36,6 +36,29 @@ minor bump may change the contract, and the changelog says exactly where.
   (`tests/test_openai_agents_example.py`, `.github/workflows/openai-agents-example.yml`);
   `OPENAI_AGENTS_MODEL` runs it against a real model. `docs/adapters.md` now
   describes the tested pattern instead of the untested sketch.
+- **Framework findings** (`docs/findings/frameworks-2026-12.md`): a measured
+  study of what the Pydantic AI, LangGraph and OpenAI Agents SDK examples do at
+  the seams the harness checks (resume semantics, duplicate and conflicting
+  answers, replay and call ids, refusal, model calls per card, `doctor`, a
+  process restart between card and answer), produced by seven deterministic
+  probes under `benchmarks/frameworks/` (`python -m benchmarks.frameworks.run_all`,
+  scripted models, no network, about 10 s). `tests/test_benchmarks_frameworks.py`
+  and `.github/workflows/frameworks-benchmark.yml` fail when the committed
+  `results.md` or the findings page stop matching what the probes produce. The
+  examples gained one keyword each to switch off their adapter guard for the
+  measurement (`memoise`, `translate_all_messages`, `events_from`); defaults
+  are unchanged.
+
+### Fixed
+
+- **LangGraph example**: the `tools` node's memo returned a stored result
+  before calling `interrupt()`. LangGraph pairs `interrupt()` calls with resume
+  values by their order inside the node, so when one model turn proposed two
+  interrupting tools (`publish_report` and `ask_user`) the second card's answer
+  was delivered to the first call (`set_report_audience(audience='approve')`).
+  The node now always calls `interrupt()` and memoises only the side effects
+  after it. Found by `benchmarks/frameworks/probe_resume.py`; the shipped
+  fixtures could not see it because the scripted model never batches calls.
 
 ## [0.3.0] — 2026-12-05
 

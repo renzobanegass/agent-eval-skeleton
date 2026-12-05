@@ -374,6 +374,9 @@ for a real one (`pip install -e ".[dev,langgraph]"`, then
 a `needs_approval` tool's interruption becomes the `approval` card and the run
 resumes from `result.to_state()`; `OPENAI_AGENTS_MODEL=gpt-5` runs it live.
 
+What the three frameworks do at the seams the harness checks (resume, duplicate answers, replay,
+refusal, model calls, restart), measured: [docs/findings/frameworks-2026-12.md](docs/findings/frameworks-2026-12.md).
+
 ## The two judges
 
 Both implement `judge(fixture, transcript) -> Verdict`, a list of named,
