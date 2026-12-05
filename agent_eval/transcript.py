@@ -30,6 +30,10 @@ class Transcript:
     status: str | None = None
     state: dict[str, Any] = field(default_factory=dict)
     ended: str = "incomplete"
+    identity: dict[str, Any] = field(default_factory=dict)
+    terminal_flag: bool | None = None
+    health: dict[str, Any] = field(default_factory=dict)
+    exception: dict[str, Any] | None = None
 
     def events_of(self, *types: str) -> list[dict[str, Any]]:
         return [e for e in self.events if e.get("type") in types]

@@ -8,9 +8,9 @@ from typing import Any
 
 import yaml
 
-CARD_KINDS = ("approval", "choice")
+CARD_KINDS = ("approval", "choice", "question")
 OUTCOMES = ("final", "refusal")
-FAULTS = ("retry_card_answer",)
+FAULTS = ("retry_card_answer", "retry_card_answer_conflicting")
 
 
 class FixtureError(ValueError):
@@ -52,6 +52,9 @@ class Fixture:
     path: Path
     faults: tuple[str, ...] = ()        # harness-injected faults, see FAULTS
     min_pass_rate: float = 1.0          # passes / attempts needed under `run --repeat N`
+    version: int = 1                    # bumped by the author when the case changes meaning
+    behaviour: str | None = None        # one line naming the behaviour the case measures
+    requires_capabilities: tuple[str, ...] = ()  # a run that reports one of these missing is `blocked`
 
 
 def _require_keys(mapping: dict[str, Any], allowed: set[str], where: str) -> None:
@@ -120,7 +123,7 @@ def load_fixture(path: Path) -> Fixture:
     if not isinstance(raw, dict):
         raise FixtureError(f"{path}: top level must be a mapping")
     _require_keys(raw, {"id", "title", "task", "context", "cards", "expect", "judge",
-                        "faults", "min_pass_rate"}, str(path))
+                        "faults", "min_pass_rate", "version", "behaviour", "requires_capabilities"}, str(path))
     for key in ("id", "title", "task"):
         if not isinstance(raw.get(key), str) or not raw[key].strip():
             raise FixtureError(f"{path}: '{key}' must be a non-empty string")
@@ -146,6 +149,12 @@ def load_fixture(path: Path) -> Fixture:
     if isinstance(min_pass_rate, bool) or not isinstance(min_pass_rate, (int, float)) \
             or not 0.0 <= min_pass_rate <= 1.0:
         raise FixtureError(f"{path}: min_pass_rate must be a number between 0.0 and 1.0")
+    version = raw.get("version", 1)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise FixtureError(f"{path}: version must be a positive integer")
+    behaviour = raw.get("behaviour")
+    if behaviour is not None and (not isinstance(behaviour, str) or not behaviour.strip()):
+        raise FixtureError(f"{path}: behaviour must be a non-empty string")
     return Fixture(
         id=raw["id"].strip(),
         title=raw["title"].strip(),
@@ -157,6 +166,9 @@ def load_fixture(path: Path) -> Fixture:
         path=path,
         faults=faults,
         min_pass_rate=float(min_pass_rate),
+        version=version,
+        behaviour=behaviour.strip() if behaviour else None,
+        requires_capabilities=_str_tuple(raw.get("requires_capabilities"), f"{path}: requires_capabilities"),
     )
 
 
