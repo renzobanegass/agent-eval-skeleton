@@ -75,7 +75,7 @@ markers = ["slow: takes more than a few seconds (builds a distribution, starts s
 [tool.ruff]
 line-length = 110
 target-version = "py311"
-extend-exclude = ["out", "baseline"]
+extend-exclude = ["out", "baseline", ".claude"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "D"]
