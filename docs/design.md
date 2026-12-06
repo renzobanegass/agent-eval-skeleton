@@ -152,8 +152,42 @@ for that case. Quoting makes the judge auditable: the quote lands in
 `report.md` next to the verdict, and a wrong verdict is visible without
 re-running anything. The rubric judge remains the gate; the LLM judge can add
 a failure but never erase a deterministic one, and a judge outage is a failed
-check, not a pass. Calibration against human labels is roadmap, not shipped,
-and the README says so.
+check, not a pass.
+
+Since 0.4 the judge can be calibrated and can run without an API key.
+`agent-eval calibrate prepare` turns a report directory into a blind labelling
+pack (the redacted evidence and the question, never the judge's vote), a human
+labels it, and `calibrate report` prints agreement, Cohen's kappa and every
+disagreement with the judge's own quote. The pack and the key live in separate
+files on purpose: a reviewer who can see the vote is not a second rater. The
+model behind the judge is also pluggable through a command: `--judge
+claude-code` and `--judge codex` run the official Claude Code or Codex CLI on
+the user's own machine and subscription, `--judge-cmd` takes any command that
+prints the same JSON answer, and `--judge api` keeps the direct HTTP path. The
+harness never reads or stores a credential; the CLI does its own login.
+
+## Why faults are injected in the client path
+
+Transport faults (`faults: [{drop_events_after: N}, {retry_answer: true},
+{delay_ms: N}]`) are applied by a wrapper around the run the harness talks to,
+identically over HTTP and in-process, instead of inside any adapter. That keeps
+them framework-agnostic: the same fixture proves that an agent's event log
+survives a dropped poll (the re-poll must replay the exact events, otherwise
+`replay_inconsistent`) and that a retried card answer is idempotent (`409` or
+`already_answered`, otherwise `answer_not_idempotent`). The toy agent ships a
+bug (`resume_duplicates_events`) that only these fixtures catch, so the suite
+demonstrates the fault finds a real regression rather than a synthetic one.
+
+## Why Claude Code and Codex are examples
+
+`examples/claude_code_agent` and `examples/codex_agent` wrap the two CLIs as
+agents under test through the same adapter kit: a loopback endpoint owned by
+the harness, a PreToolUse hook (Claude Code) or an in-tool approval gate
+(Codex, whose `exec` mode cannot surface approvals) that turns permission
+requests into approval cards, and an MCP relay for the fixture's tools. They
+exist to show that the contract is reachable from a product nobody wrote for
+it, and the committed findings (`docs/findings/cli-agents-2026-12.md`) are the
+first public results of the suite against agents people actually use.
 
 ## Why the report has no timestamps
 
@@ -173,9 +207,9 @@ diff.
 - **Cancellation and card expiry.** The status `cancelled` and outcome
   `expired` are reserved in the contract so they can be added without renaming
   anything; the harness does not exercise them yet (v0.4).
-- **A second judge provider.** One provider, one environment variable. The
-  HTTP call is isolated in one function so adding another is a small change
-  when someone needs it.
+- **A second HTTP judge provider.** Any model reachable through a command line
+  works via `--judge-cmd`; a second direct HTTP integration is a small change
+  in one function when someone needs it.
 - **Multi-turn conversations.** A fixture is one task, one run. Follow-up
   turns would need a conversation id in the contract.
 - **Anything the harness learns outside the four endpoints.** If a future

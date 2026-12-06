@@ -19,7 +19,7 @@ optional LLM judge asked one closed question. The output is a deterministic
 JSON + Markdown report you can diff between commits and gate on a committed
 baseline, so the evals live in CI next to the code.
 
-The code is a reference design by Renzo Banegas: about 3,900 lines of typed
+The code is a reference design by Renzo Banegas: about 5,000 lines of typed
 Python in `agent_eval/` (a third of it the adapter kit and the `doctor` probe),
 small enough to read in an afternoon and copy from. Runtime dependencies are
 `pyyaml` and `requests`.

@@ -69,7 +69,7 @@ def test_claude_code_example_passes_every_fixture_with_the_fake_cli(bridge: Brid
     agent = make_claude(binary=FAKE_CLAUDE, bridge=bridge, timeout=60)
     assert agent.identity["cli"] == "fake-claude 0.0 (test double)"
     results = run_suite(agent, load_fixtures(FIXTURES), [RubricJudge()])
-    assert [r.status for r in results] == ["pass"] * 10, [
+    assert [r.status for r in results] == ["pass"] * len(results), [
         (r.fixture_id, r.status, [c.name for a in r.attempts for v in a.verdicts for c in v.failed()])
         for r in results
     ]
@@ -97,7 +97,7 @@ def test_codex_example_passes_every_fixture_with_the_fake_cli(bridge: Bridge) ->
     agent = make_codex(binary=FAKE_CODEX, bridge=bridge, timeout=60)
     assert agent.identity["cli"] == "fake-codex 0.0 (test double)"
     results = run_suite(agent, load_fixtures(FIXTURES), [RubricJudge()])
-    assert [r.status for r in results] == ["pass"] * 10, [
+    assert [r.status for r in results] == ["pass"] * len(results), [
         (r.fixture_id, r.status, [c.name for a in r.attempts for v in a.verdicts for c in v.failed()])
         for r in results
     ]
