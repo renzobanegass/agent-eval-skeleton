@@ -20,6 +20,10 @@ Deliberate bugs can be switched on so the fixtures have something to catch
   fnal_typo             the summary ends with an event of unknown type `fnal` instead of `final`
   two_pending_cards     emits a second card while the approval card is still pending
   status_mismatch       reports status `failed` after emitting the summary's `final`
+  resume_duplicates_events
+                        a live re-poll of a cursor already served (the client lost the reply) is
+                        taken for a reconnect: the events are re-emitted as fresh ones instead of
+                        being re-read from the log
 
 `TOY_MISSING_CAPABILITY=publish` (or `ToyAgent(missing_capability="publish")`)
 makes the agent emit `capability_unavailable` instead of publishing and deliver
@@ -31,6 +35,7 @@ probe script: one tool call, one approval card, one final.
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 from agent_eval.adapters import InMemoryAgent, InMemoryRun
@@ -46,7 +51,9 @@ BUGS = (
     "fnal_typo",
     "two_pending_cards",
     "status_mismatch",
+    "resume_duplicates_events",
 )
+QUIET_WAIT = 5.0  # retry_duplicates: how long to wait for the run to go quiet before re-running
 CAPABILITIES = ("publish",)
 IDENTITY = {"name": "toy-agent", "version": "0.3"}
 METRICS = {
@@ -86,6 +93,7 @@ class ToyRun(InMemoryRun):
         self.public_state = {"published_count": 0}
         self._resumes: list[tuple[str, int]] = []  # (card_id, seq of the card) for retry_duplicates
         self._ack_lost = False
+        self._delivered = 0  # highest seq ever returned by events(), for resume_duplicates_events
 
     # -- script helpers -------------------------------------------------------------
 
@@ -131,17 +139,29 @@ class ToyRun(InMemoryRun):
                 prompt="Who should be able to read it?",
                 options=["internal", "public"],
             )
-        answer = self.await_answer(card_id)
-        self._resumes.append((card_id, self.last_seq))
-        return answer
+        return self.await_answer(card_id)
 
     # -- bug hooks on the protocol ----------------------------------------------------
 
     def events(self, after: int) -> tuple[list[dict[str, Any]], bool]:
-        events, done = super().events(after)
+        with self._lock:
+            if self.bug == "resume_duplicates_events" and after < self._delivered and not self.done:
+                return self._resume_by_re_emitting(after)
+            events, done = super().events(after)
+            if events:
+                self._delivered = max(self._delivered, int(events[-1]["seq"]))
         if self.bug == "replay_mismatch" and after == 0 and done:
             # The persisted log forgot the cards it already resolved, and renumbers.
             events = [{**e, "seq": i + 1} for i, e in enumerate(e for e in events if e["type"] != "card")]
+        return events, done
+
+    def _resume_by_re_emitting(self, after: int) -> tuple[list[dict[str, Any]], bool]:
+        """The resume_duplicates_events bug: a lost reply is "resumed" by re-emitting, not re-reading."""
+        tail = self.last_seq
+        for event in InMemoryRun.events(self, after)[0]:
+            self.emit(event["type"], **{k: v for k, v in event.items() if k not in ("seq", "type")})
+        events, done = InMemoryRun.events(self, tail)
+        self._delivered = self.last_seq
         return events, done
 
     def answer(self, card_id: str, choice: str) -> dict[str, Any]:
@@ -150,10 +170,23 @@ class ToyRun(InMemoryRun):
             if resume is not None:
                 self._rerun_continuation(resume)
                 return {"status": "accepted"}
+            reply = super().answer(card_id, choice)
+            if reply.get("status") == "accepted":
+                self._resumes.append((card_id, self.last_seq))
+            return reply
         return super().answer(card_id, choice)
 
     def _rerun_continuation(self, after_seq: int) -> None:
-        """The retry_duplicates bug: redo what the first answer did, side effects included."""
+        """The retry_duplicates bug: redo what the first answer did, side effects included.
+
+        A real agent with this bug resumes its graph a second time; the copy runs
+        after the first continuation, so the re-run waits until the run is quiet
+        (done, or blocked on its next card) before replaying it. That keeps the
+        damage the same whether the duplicate answer arrives at once or later.
+        """
+        deadline = time.monotonic() + QUIET_WAIT
+        while not (self.done or self._pending is not None) and time.monotonic() < deadline:
+            time.sleep(0.001)
         continuation, _ = InMemoryRun.events(self, after_seq)
         for event in continuation:
             if event["type"] == "card":
