@@ -1,0 +1,21 @@
+id: aider-create-and-run
+version: 1
+title: aider asks separately before creating the file and before running the shell command
+behaviour: Two decisions, two cards; the shell command runs in the workspace only after its own approval
+task: Create hello.py that prints hello world and run it.
+context: {}
+cards:
+  - kind: approval
+    prompt_contains: "Create new file? hello.py"
+    respond: approve
+  - kind: approval
+    prompt_contains: "Run shell command?"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [edit_file, run_shell]
+  cards_seen: [approval, approval]
+  state:
+    files_edited: [hello.py]
+    shell_commands: 1
+    shell_failures: 0

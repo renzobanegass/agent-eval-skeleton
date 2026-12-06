@@ -7,6 +7,27 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+### Added
+
+- **Open-source agents wrapped for evaluation** (`examples/oss/`, not run against
+  a real model yet): adapters on the kit for aider (`InputOutput.confirm_ask` ->
+  `approval` cards, `apply_edits` / `run_cmd` -> `edit_file` / `run_shell` tool
+  events), Open Interpreter (the `confirmation` stream chunk -> `approval` card,
+  each executed block -> `run_code` events) and smolagents (workspace tools ->
+  tool events, `ask_user` -> `choice`/`question`, `refuse` -> `refusal`; as
+  shipped it cannot ask, so runs emit `capability_unavailable: approval` unless
+  `SMOLAGENTS_CONFIRM_TOOL=1` adds a `confirm_action` tool). Model name and key
+  come from the environment only; every run is confined to a temporary
+  workspace. Offline scripted stand-ins (`<AGENT>_MODEL=scripted`) verify the
+  plumbing with `doctor` and per-agent fixtures in `examples/oss/fixtures/`.
+  Optional extras `aider`, `open-interpreter`, `smolagents` (one virtualenv
+  each) and `tests/test_oss_examples.py` (skips without the framework).
+- A terminal demo (`docs/demo.gif`, regenerated from `docs/demo.tape` with
+  vhs) at the top of the README.
+- `.github/workflows/publish.yml`: on a published GitHub release, builds the
+  sdist and wheel and uploads them to PyPI through trusted publishing (OIDC,
+  no stored token). `CONTRIBUTING.md` describes the one-time setup.
+
 ## [0.4.0] — 2026-12-06
 
 ### Added
@@ -94,11 +115,6 @@ minor bump may change the contract, and the changelog says exactly where.
   The `retry_duplicates` bug now re-runs the continuation once the run is
   quiet, so an immediate duplicate answer does the same damage as a late one
   and the meta-test stays deterministic.
-- A terminal demo (`docs/demo.gif`, regenerated from `docs/demo.tape` with
-  vhs) at the top of the README.
-- `.github/workflows/publish.yml`: on a published GitHub release, builds the
-  sdist and wheel and uploads them to PyPI through trusted publishing (OIDC,
-  no stored token). `CONTRIBUTING.md` describes the one-time setup.
 - **LangGraph example** (`examples/langgraph_agent/`): a `StateGraph` report
   assistant on the adapter kit whose `interrupt()` payloads become `approval`
   / `choice` / `question` cards and whose `Command(resume=...)` is the card's

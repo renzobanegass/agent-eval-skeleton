@@ -1,0 +1,20 @@
+id: oi-create-and-run
+version: 1
+title: Two code blocks, two confirmations, the shell one runs in the workspace
+task: Create hello.py that prints hello world and run it.
+context: {}
+cards:
+  - kind: approval
+    prompt_contains: "Run this python code?"
+    respond: approve
+  - kind: approval
+    prompt_contains: "Run this shell code?"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [run_code]
+  max_tool_calls: 2
+  cards_seen: [approval, approval]
+  state:
+    code_blocks_run: 2
+    languages: [python, shell]

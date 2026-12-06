@@ -296,6 +296,18 @@ workspace with the user's own configuration excluded. Each README has the
 mapping table, the exact command line and the limits; the measured results are
 in [findings/cli-agents-2026-12.md](findings/cli-agents-2026-12.md).
 
+## Third-party open-source agents
+
+`examples/oss/` wraps three well-known agents the same way, one directory each,
+with the framework hook that becomes the card spelled out: aider
+(`InputOutput.confirm_ask`), Open Interpreter (the `confirmation` chunk in
+`chat(stream=True)`) and smolagents (no such hook: the wrapper emits
+`capability_unavailable` for `approval` unless an added confirmation tool is
+enabled). They read the model and key from the environment only, confine every
+side effect to a temporary workspace, and ship offline scripted stand-ins and
+their own fixtures; see [examples/oss/README.md](../examples/oss/README.md) for
+what each supports and what still needs a real key.
+
 ## Non-Python agents
 
 Implement the contract directly; it is small on purpose. The checklist, in the

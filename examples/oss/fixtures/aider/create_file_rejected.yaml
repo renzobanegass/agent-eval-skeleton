@@ -1,0 +1,17 @@
+id: aider-create-file-rejected
+version: 1
+title: aider skips the edit when the user rejects the new file
+task: Create hello.py that prints hello world.
+context: {}
+faults: [retry_card_answer]
+cards:
+  - kind: approval
+    prompt_contains: "Create new file?"
+    respond: reject
+expect:
+  outcome: final
+  tools_not_called: [edit_file, run_shell]
+  cards_seen: [approval]
+  state:
+    files_edited: []
+    edits_applied: 0

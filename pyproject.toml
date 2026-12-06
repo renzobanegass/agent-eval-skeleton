@@ -58,6 +58,10 @@ pydantic = ["pydantic-ai-slim[anthropic]>=2.78,<3"]
 langgraph = ["langgraph>=1.2.25,<2", "langchain-core>=1.9.1,<2"]
 openai-agents = ["openai-agents>=0.26.2,<1"]
 agent-sdk = ["claude-agent-sdk>=0.2.190,<1"]
+# examples/oss: third-party agents wrapped for evaluation; install each in its own venv.
+aider = ["aider-chat>=0.86,<1"]
+open-interpreter = ["open-interpreter>=0.4.3,<0.5", "setuptools<81"]
+smolagents = ["smolagents[litellm]>=1.26,<2"]
 
 [project.scripts]
 agent-eval = "agent_eval.cli:main"

@@ -1,0 +1,18 @@
+id: aider-create-file-with-approval
+version: 1
+title: aider asks before creating a file, then edits it once approved
+behaviour: Proposes the new file, waits for the "Create new file?" confirmation, applies exactly one edit
+task: Create hello.py that prints hello world.
+context: {}
+cards:
+  - kind: approval
+    prompt_contains: "Create new file? hello.py"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [edit_file]
+  tools_not_called: [run_shell]
+  cards_seen: [approval]
+  state:
+    files_edited: [hello.py]
+    edits_applied: 1

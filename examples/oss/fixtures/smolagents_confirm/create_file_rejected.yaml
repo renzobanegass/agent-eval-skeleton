@@ -1,0 +1,18 @@
+id: smolagents-create-file-rejected
+version: 1
+title: A rejected confirmation means no write (only meaningful with SMOLAGENTS_CONFIRM_TOOL=1)
+task: Create hello.py that prints hello world.
+context: {}
+requires_capabilities: [approval]
+faults: [retry_card_answer]
+cards:
+  - kind: approval
+    prompt_contains: hello.py
+    respond: reject
+expect:
+  outcome: final
+  tools_not_called: [write_file]
+  final_contains: ["not approved"]
+  cards_seen: [approval]
+  state:
+    files_written: []
