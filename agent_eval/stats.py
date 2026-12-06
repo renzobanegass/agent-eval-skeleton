@@ -1,8 +1,9 @@
-"""Interval arithmetic for repeated runs. Pure functions, no numpy.
+"""Interval arithmetic for repeated runs and rater agreement. Pure functions, no numpy.
 
 `wilson` is the score interval for one pass rate; `newcombe_diff` is Newcombe's
-hybrid score interval for the difference between two pass rates. Both are the
-textbook formulas; neither claims anything about significance.
+hybrid score interval for the difference between two pass rates; `cohens_kappa`
+is the agreement between two raters that `agent-eval calibrate` prints. All are
+the textbook formulas; none claims anything about significance.
 """
 
 from __future__ import annotations
@@ -62,3 +63,41 @@ def summarize(values: Sequence[int]) -> dict[str, float | int]:
 def format_interval(interval: tuple[float, float]) -> str:
     """`low–high` with two decimals, as the reports print intervals."""
     return f"{interval[0]:.2f}–{interval[1]:.2f}"
+
+
+def agreement_rate(pairs: Sequence[tuple[str, str]]) -> float | None:
+    """Fraction of label pairs whose two labels are equal; None when there are no pairs."""
+    if not pairs:
+        return None
+    return sum(1 for a, b in pairs if a == b) / len(pairs)
+
+
+def cohens_kappa(pairs: Sequence[tuple[str, str]]) -> float | None:
+    """Cohen's kappa between two raters over paired labels; None when it is undefined.
+
+    kappa = (p_o - p_e) / (1 - p_e), with p_o the observed agreement and p_e the
+    agreement expected from each rater's label frequencies. It is undefined
+    (None) with no pairs and when p_e is 1, which happens when both raters used
+    one and the same class for every item: there is nothing to agree beyond
+    chance about, so the report prints "n/a" rather than 1.0.
+    """
+    if not pairs:
+        return None
+    n = len(pairs)
+    labels = sorted({label for pair in pairs for label in pair})
+    first = {label: sum(1 for a, _ in pairs if a == label) for label in labels}
+    second = {label: sum(1 for _, b in pairs if b == label) for label in labels}
+    observed = sum(1 for a, b in pairs if a == b) / n
+    expected = sum(first[label] * second[label] for label in labels) / (n * n)
+    if math.isclose(expected, 1.0):
+        return None
+    return (observed - expected) / (1 - expected)
+
+
+def confusion(pairs: Sequence[tuple[str, str]], labels: Sequence[str]) -> dict[str, dict[str, int]]:
+    """`counts[first][second]` over `labels`, with every cell present (zero when unseen)."""
+    counts = {a: dict.fromkeys(labels, 0) for a in labels}
+    for a, b in pairs:
+        if a in counts and b in counts[a]:
+            counts[a][b] += 1
+    return counts

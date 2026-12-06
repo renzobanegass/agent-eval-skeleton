@@ -9,6 +9,21 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ### Added
 
+- **Judge calibration** (`agent_eval/calibrate.py`, `docs/calibration.md`):
+  `agent-eval calibrate prepare <report_dir> [--fixtures DIR | --suite FILE]
+  [--out pack.jsonl] [--seed N] [--limit N]` writes a blind labelling pack, one
+  JSONL item per attempt whose fixture asks a `judge.question` (`item`,
+  `fixture_id`, `question`, the redacted `evidence` the judge saw, `label:
+  null`, `notes`), deterministically shuffled, with no vote, status or finding
+  in it; the LLM judge's votes (`yes` / `no` / `skipped` / `error` with the
+  check detail) go to a separate `<pack>.key.json`. `agent-eval calibrate
+  report pack.jsonl [--key FILE] [--json]` joins the human labels with the key
+  and prints the number labelled (unlabeled items are skipped and counted),
+  agreement, Cohen's kappa (`n/a` when undefined), the human × judge confusion
+  matrix, every disagreement with the first 200 characters of the judge's
+  detail, and agreement per fixture. Exit 0 always; 2 on a malformed pack,
+  key or report (a label other than `yes` / `no` / `null` is malformed).
+  `agent_eval.stats` gains `agreement_rate`, `cohens_kappa` and `confusion`.
 - **Transport fault injection** (`agent_eval/faults.py`, `docs/faults.md`):
   `faults:` entries written as one-key mappings are applied in the client path
   by a `FaultSchedule` / `FaultedRun` wrapper, identically over HTTP and
