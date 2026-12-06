@@ -65,7 +65,7 @@ def test_scripted_model_passes_every_fixture(pydantic_ai_agent: str, tmp_path: P
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     report = json.loads((out / "report.json").read_text())
-    assert report["summary"]["total"] == 10 and report["summary"]["pass"] == 10
+    assert report["summary"]["total"] == 12 and report["summary"]["pass"] == 12
     assert (out / "transcripts" / "resume-two-cards.json").exists()
 
 

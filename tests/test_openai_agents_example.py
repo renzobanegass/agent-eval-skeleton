@@ -50,8 +50,8 @@ def openai_agents_agent() -> Iterator[str]:
 
 def test_scripted_model_passes_every_fixture_in_process() -> None:
     results = run_suite(make_agent(), load_fixtures(FIXTURES), [RubricJudge()])
-    assert len(results) == 10
-    assert [r.status for r in results] == ["pass"] * 10, [(r.fixture_id, r.status) for r in results]
+    assert len(results) == 12
+    assert [r.status for r in results] == ["pass"] * 12, [(r.fixture_id, r.status) for r in results]
 
 
 def test_missing_publish_capability_is_blocked_not_failed() -> None:
@@ -91,7 +91,7 @@ def test_scripted_model_passes_every_fixture_over_http(openai_agents_agent: str,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     report = json.loads((out / "report.json").read_text())
-    assert report["summary"]["total"] == 10 and report["summary"]["pass"] == 10
+    assert report["summary"]["total"] == 12 and report["summary"]["pass"] == 12
     assert (out / "transcripts" / "resume-two-cards.json").exists()
 
 

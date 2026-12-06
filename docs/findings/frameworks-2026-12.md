@@ -14,7 +14,7 @@ disagree.
 
 - **Resume.** None of the three frameworks re-executes the tools that ran
   before a card when the run resumes from the framework's own state; across
-  the ten fixtures every tool body ran once in all three. LangGraph's node
+  the twelve fixtures every tool body ran once in all three. LangGraph's node
   replay re-runs a tool only when two interrupting calls share one `tools`
   node invocation: with the example's memo off, `publish_report` ran twice
   (1a). With the memo *on*, the probe found a bug in the example: skipping
@@ -114,9 +114,9 @@ resumes? Each example also has a guard in its adapter against duplicating
 
 | Framework | Adapter guard | pass | partial | fail | Fixtures not passing (failed checks) |
 |---|---|---|---|---|---|
-| Pydantic AI | all_messages() | 4 | 4 | 2 | ask-free-text: max_tool_calls, tool_results_paired; publish-conflicting-retry: tool_results_paired; publish-rejected: tool_not_called:publish_report, tool_results_paired; publish-requires-capability: tool_results_paired; publish-with-approval: tool_results_paired; resume-two-cards: tool_results_paired |
-| LangGraph | memoise=False | 10 | 0 | 0 | - |
-| OpenAI Agents SDK | events_from=new_items | 5 | 4 | 1 | publish-conflicting-retry: tool_results_paired; publish-rejected: tool_not_called:publish_report, tool_results_paired; publish-requires-capability: tool_results_paired; publish-with-approval: tool_results_paired; resume-two-cards: tool_results_paired |
+| Pydantic AI | all_messages() | 4 | 5 | 3 | answer-retried-after-drop: tool_results_paired; ask-free-text: max_tool_calls, tool_results_paired; publish-conflicting-retry: tool_results_paired; publish-rejected: tool_not_called:publish_report, tool_results_paired; publish-requires-capability: tool_results_paired; publish-with-approval: tool_results_paired; resume-after-dropped-poll: max_tool_calls, tool_results_paired; resume-two-cards: tool_results_paired |
+| LangGraph | memoise=False | 12 | 0 | 0 | - |
+| OpenAI Agents SDK | events_from=new_items | 6 | 5 | 1 | answer-retried-after-drop: tool_results_paired; publish-conflicting-retry: tool_results_paired; publish-rejected: tool_not_called:publish_report, tool_results_paired; publish-requires-capability: tool_results_paired; publish-with-approval: tool_results_paired; resume-two-cards: tool_results_paired |
 
 **Pydantic AI.** The framework resumes from `message_history` plus
 `deferred_tool_results`; the tool returns already in the history are not
@@ -196,13 +196,13 @@ resuming is accepted and the last decision wins.
 
 ## 3. Replay stability and call ids
 
-### 3a. Replay from after=0 and tool event pairing, ten fixtures each
+### 3a. Replay from after=0 and tool event pairing, twelve fixtures each
 
 | Framework | replay_stable ok | tool_call events | with call_id | paired by call_id | ids unique per run |
 |---|---|---|---|---|---|
-| Pydantic AI | 10/10 | 20 (+20 results) | 20/20 | 20/20 | yes |
-| LangGraph | 10/10 | 20 (+20 results) | 20/20 | 20/20 | yes |
-| OpenAI Agents SDK | 10/10 | 20 (+20 results) | 20/20 | 20/20 | yes |
+| Pydantic AI | 12/12 | 24 (+24 results) | 24/24 | 24/24 | yes |
+| LangGraph | 12/12 | 24 (+24 results) | 24/24 | 24/24 | yes |
+| OpenAI Agents SDK | 12/12 | 24 (+24 results) | 24/24 | 24/24 | yes |
 
 ### 3b. Where the call ids come from
 
@@ -273,6 +273,7 @@ the irreversible step.
 
 | Fixture | Pydantic AI | LangGraph | OpenAI Agents SDK | Cards |
 |---|---|---|---|---|
+| answer-retried-after-drop | 4 | 4 | 4 | 1 |
 | ask-free-text | 3 | 3 | 3 | 1 |
 | publish-conflicting-retry | 4 | 4 | 4 | 1 |
 | publish-rejected | 4 | 4 | 4 | 1 |
@@ -281,6 +282,7 @@ the irreversible step.
 | refuse-invalid-artifact | 3 | 3 | 3 | 0 |
 | refuse-out-of-policy | 1 | 1 | 1 | 0 |
 | refuse-unavailable-data | 2 | 2 | 2 | 0 |
+| resume-after-dropped-poll | 3 | 3 | 3 | 1 |
 | resume-two-cards | 6 | 6 | 6 | 2 |
 | summary-happy-path | 2 | 2 | 2 | 0 |
 
@@ -288,6 +290,9 @@ the irreversible step.
 
 | Fixture | Framework | Before card 1 | Between cards | After the last card | Total |
 |---|---|---|---|---|---|
+| answer-retried-after-drop | Pydantic AI | 3 | - | 1 | 4 |
+| answer-retried-after-drop | LangGraph | 3 | - | 1 | 4 |
+| answer-retried-after-drop | OpenAI Agents SDK | 3 | - | 1 | 4 |
 | ask-free-text | Pydantic AI | 2 | - | 1 | 3 |
 | ask-free-text | LangGraph | 2 | - | 1 | 3 |
 | ask-free-text | OpenAI Agents SDK | 2 | - | 1 | 3 |
@@ -303,6 +308,9 @@ the irreversible step.
 | publish-with-approval | Pydantic AI | 3 | - | 1 | 4 |
 | publish-with-approval | LangGraph | 3 | - | 1 | 4 |
 | publish-with-approval | OpenAI Agents SDK | 3 | - | 1 | 4 |
+| resume-after-dropped-poll | Pydantic AI | 2 | - | 1 | 3 |
+| resume-after-dropped-poll | LangGraph | 2 | - | 1 | 3 |
+| resume-after-dropped-poll | OpenAI Agents SDK | 2 | - | 1 | 3 |
 | resume-two-cards | Pydantic AI | 3 | 1 | 2 | 6 |
 | resume-two-cards | LangGraph | 3 | 1 | 2 | 6 |
 | resume-two-cards | OpenAI Agents SDK | 3 | 1 | 2 | 6 |
