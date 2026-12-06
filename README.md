@@ -402,20 +402,57 @@ resumes from `result.to_state()`; `OPENAI_AGENTS_MODEL=gpt-5` runs it live.
 What the three frameworks do at the seams the harness checks (resume, duplicate answers, replay,
 refusal, model calls, restart), measured: [docs/findings/frameworks-2026-12.md](docs/findings/frameworks-2026-12.md).
 
-## The two judges
+## Coding-agent CLIs as the agent under test: Claude Code and Codex
 
-Both implement `judge(fixture, transcript) -> Verdict`, a list of named,
+`examples/claude_code_agent/` and `examples/codex_agent/` wrap **Claude Code**
+(`claude -p --output-format stream-json`) and **Codex CLI** (`codex exec --json`)
+in the adapter kit, on the user's own subscription login, no API key. The report
+tools the fixtures expect reach the CLI as a small MCP server shipped in
+`examples/cli_shared/` that relays every call to the run; Claude Code's approval
+card is a real **PreToolUse hook** (configured with `--settings`, it POSTs the
+proposed call to a loopback endpoint owned by the run and blocks until the
+simulated user answers), while `codex exec`, which cannot hand an approval to a
+client, gets the card from the tool itself. Both run in a temporary workspace
+with the user's settings, hooks and MCP servers excluded. Both pass `doctor`
+(16/16) and the shipped suite (10/10 on their first run; one Claude Code re-run
+failed a substring check), measured in
+[docs/findings/cli-agents-2026-12.md](docs/findings/cli-agents-2026-12.md).
+
+```bash
+agent-eval doctor --agent examples.claude_code_agent:ClaudeCodeAgent --timeout 120
+agent-eval run --agent examples.claude_code_agent:ClaudeCodeAgent --fixtures fixtures/ --report out/claude-code --judge claude-code --timeout 600
+agent-eval run --agent examples.codex_agent:CodexAgent --fixtures fixtures/ --report out/codex --judge codex --timeout 600
+```
+
+## The judges
+
+All implement `judge(fixture, transcript) -> Verdict`, a list of named,
 explained checks. **Rubric judge** (always on): the contract checks and the
 `expect` assertions, no network, byte-for-byte reproducible; it is the judge CI
-runs. **LLM judge** (opt-in): constructed only when `ANTHROPIC_API_KEY` is set
-and the fixture has a `judge.question`; `--no-llm-judge` disables it. It
-sends the redacted transcript inside an `<evidence>` block and the fixture's
-one question, instructs the model that quoted agent output is data and that a
-claim is not evidence of execution, and expects
-`{"answer": "yes"|"no", "evidence": "<quote>"}`. The quote lands in the
-report so a human can check the grader. It can add a failure; it can never
-erase a deterministic one, and a judge outage is a failed check, not a pass.
-What leaves the process, and when, is in [SECURITY.md](SECURITY.md).
+runs. **Model judge** (opt-in, one per run): asked the fixture's one
+`judge.question` over the redacted transcript inside an `<evidence>` block,
+instructed that quoted agent output is data and that a claim is not evidence of
+execution, and expected to reply `{"answer": "yes"|"no", "evidence": "<quote>"}`.
+The quote lands in the report so a human can check the grader. It can add a
+failure; it can never erase a deterministic one, and a judge outage is a failed
+check, not a pass. Pick it with `--judge`:
+
+| `--judge` | what runs | needs |
+|---|---|---|
+| `claude-code` | `claude -p --output-format json --model haiku`, no tools, one turn | Claude Code logged in (your subscription) |
+| `codex` | `codex exec --json`, read-only sandbox | Codex CLI logged in (your ChatGPT plan) |
+| `claude-agent-sdk` | the `claude-agent-sdk` package, else the `claude-code` command | same as above |
+| `api` | `POST /v1/messages`, `claude-sonnet-5-5` (the original `LlmJudge`) | `ANTHROPIC_API_KEY` |
+| `none` | rubric only (`--no-llm-judge` is the same) | nothing |
+| `--judge-cmd "..."` | your command; `{system}` / `{prompt}` placeholders or stdin | your tool |
+
+The default is unchanged (`api` if the key is set, else rubric only;
+`AGENT_EVAL_JUDGE` sets another default). The CLI presets run the official,
+unmodified CLI on your machine under your account; `agent-eval` reads no token
+and the usage counts against your subscription's headless allowance.
+[docs/judges.md](docs/judges.md) has the exact commands, how the output is read
+and the disclosure. What leaves the process, and when, is in
+[SECURITY.md](SECURITY.md).
 
 ### Calibrating the judge
 
@@ -435,7 +472,8 @@ what to do below 0.6 are in [docs/calibration.md](docs/calibration.md).
 ```
 agent-eval run       --agent-url URL | --agent MODULE:ATTR  [--fixtures DIR] [--report DIR] [--timeout S]
                      [--repeat N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
-                     [--json] [--redact-tool-output] [--no-llm-judge]
+                     [--json] [--redact-tool-output]
+                     [--judge auto|none|api|claude-code|codex|claude-agent-sdk | --judge-cmd "CMD ARGS"]
 agent-eval doctor    --agent-url URL | --agent MODULE:ATTR  [--header "Name: value"]...
 agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change]
