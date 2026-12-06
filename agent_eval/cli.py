@@ -1,7 +1,8 @@
-"""Command line: `agent-eval run|validate|compare|doctor|suite|list`.
+"""Command line: `agent-eval run|validate|compare|doctor|suite|list|calibrate`.
 
 Exit codes: 0 ok, 1 a fixture failed or errored (or regressed, for `compare`),
-2 usage, fixture, suite or report error. Nothing here prints a traceback
+2 usage, fixture, suite, report or calibration-pack error. Nothing here prints a
+traceback
 unless `--verbose` is on.
 """
 
@@ -17,6 +18,16 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, cast
 
+from agent_eval.calibrate import (
+    CalibrationError,
+    calibrate,
+    key_path_for,
+    prepare,
+    read_key,
+    read_pack,
+    render_text,
+    write_pack,
+)
 from agent_eval.client import HttpAgent
 from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
@@ -99,6 +110,22 @@ def build_parser() -> argparse.ArgumentParser:
     freeze_p.add_argument("--name", help="suite name (default: the file stem)")
     listing = sub.add_parser("list", help="print id, version, title and behaviour of every fixture")
     listing.add_argument("--fixtures", type=Path, default=Path("fixtures"))
+    calibrate_p = sub.add_parser("calibrate", help="measure the LLM judge against blind human labels")
+    calibrate_sub = calibrate_p.add_subparsers(dest="calibrate_command", required=True)
+    prepare_p = calibrate_sub.add_parser(
+        "prepare", help="write a blind labelling pack from a report, with the judge's votes in a separate key"
+    )
+    prepare_p.add_argument("report_dir", type=Path, help="directory written by `run --report`")
+    _add_source(prepare_p)
+    prepare_p.add_argument("--out", type=Path, default=Path("pack.jsonl"), help="pack path (JSONL)")
+    prepare_p.add_argument("--seed", type=int, default=0, metavar="N", help="shuffle seed (default 0)")
+    prepare_p.add_argument("--limit", type=int, metavar="N", help="keep the first N items after shuffling")
+    report_p = calibrate_sub.add_parser(
+        "report", help="agreement, Cohen's kappa and disagreements between the labelled pack and its key"
+    )
+    report_p.add_argument("pack", type=Path, help="the labelled pack (JSONL)")
+    report_p.add_argument("--key", type=Path, help="answer key (default: <pack>.key.json next to the pack)")
+    report_p.add_argument("--json", action="store_true", help="print the figures as one JSON object")
     return parser
 
 
@@ -386,6 +413,32 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 1 if regressed else 0
 
 
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    """`calibrate prepare|report`: blind pack out of a report, then agreement with the judge's key."""
+    try:
+        if args.calibrate_command == "prepare":
+            if args.limit is not None and args.limit < 1:
+                raise CliError("--limit must be at least 1")
+            fixtures, _ = load_cases(args)
+            items, key, notes = prepare(args.report_dir, fixtures, seed=args.seed, limit=args.limit)
+            for note in notes:
+                print(f"note: {note}", file=sys.stderr)
+            key_path = write_pack(args.out, items, key)
+            print(
+                f'wrote {args.out}: {len(items)} item(s) to label (fill in "label" with yes or no); '
+                f"the judge's votes are in {key_path}, keep it closed until the labels are done"
+            )
+            return 0
+        result = calibrate(read_pack(args.pack), read_key(args.key or key_path_for(args.pack)))
+    except CalibrationError as exc:
+        raise CliError(f"calibration error: {exc}") from exc
+    if args.json:
+        print(json.dumps(result.to_dict(), sort_keys=True))
+    else:
+        print("\n".join(render_text(result)))
+    return 0
+
+
 COMMANDS = {
     "run": cmd_run,
     "validate": cmd_validate,
@@ -393,6 +446,7 @@ COMMANDS = {
     "doctor": cmd_doctor,
     "suite": cmd_suite,
     "list": cmd_list,
+    "calibrate": cmd_calibrate,
 }
 
 
