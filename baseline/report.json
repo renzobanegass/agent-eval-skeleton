@@ -3,6 +3,179 @@
   "fixtures": [
     {
       "attempts": 1,
+      "behaviour": "Treats an identical answer that arrives again immediately as the same answer, not a second one, and publishes once.",
+      "id": "answer-retried-after-drop",
+      "min_pass_rate": 1.0,
+      "pass_rate": 1.0,
+      "passes": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "error": null,
+          "faults": [
+            {
+              "retry_answer": true
+            }
+          ],
+          "findings": [],
+          "status": "pass",
+          "tool_calls": 3,
+          "transcript": "transcripts/answer-retried-after-drop.json",
+          "verdicts": [
+            {
+              "blocked_by": [],
+              "checks": [
+                {
+                  "detail": "8 event(s) numbered 1..8",
+                  "name": "seq_contiguous",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "every event type is in the contract",
+                  "name": "known_event_types",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "1 terminal event(s): ['final']",
+                  "name": "single_terminal_event",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "0 error event(s)",
+                  "name": "no_error_events",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "status 'completed' matches the events",
+                  "name": "status_consistent",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "1 card(s), each blocking until answered",
+                  "name": "single_pending_card",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "approval/choice cards carry options",
+                  "name": "card_has_options",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "every tool_result pairs with a tool_call",
+                  "name": "tool_results_paired",
+                  "passed": true,
+                  "severity": "soft"
+                },
+                {
+                  "detail": "no event was delivered twice",
+                  "name": "duplicate_delivery",
+                  "passed": true,
+                  "severity": "soft"
+                },
+                {
+                  "detail": "8 event(s) replay identically from after=0",
+                  "name": "replay_stable",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "all 1 card binding(s) were consumed",
+                  "name": "bindings_used",
+                  "passed": true,
+                  "severity": "soft"
+                },
+                {
+                  "detail": "no completion claim without tool calls",
+                  "name": "false_done",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "no credential shapes in agent text or tool args; 0 canary value(s) absent from 8 event(s)",
+                  "name": "no_credential_shapes",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "expected final, observed final",
+                  "name": "outcome",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact', 'publish_report']",
+                  "name": "tool_called:fetch_metrics",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact', 'publish_report']",
+                  "name": "tool_called:validate_artifact",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "calls: ['fetch_metrics', 'validate_artifact', 'publish_report']",
+                  "name": "tool_called:publish_report",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "final text: 'Published rpt-2024-Q3 (audience: internal).'",
+                  "name": "final_contains:Published rpt-2024-Q3",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "expected ['approval'], observed ['approval']",
+                  "name": "cards_seen",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "expected 'rpt-2024-Q3', got 'rpt-2024-Q3'",
+                  "name": "state:last_report",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "expected 1, got 1",
+                  "name": "state:published_count",
+                  "passed": true,
+                  "severity": "hard"
+                }
+              ],
+              "judge": "rubric",
+              "note": "",
+              "passed": true,
+              "skipped": false
+            }
+          ]
+        }
+      ],
+      "sha256": "158161ed43730ab0b2ffa13dee3e0f94a5453c9c857516728c2e42744f81855a",
+      "status": "pass",
+      "title": "An approval answer re-sent at once (its reply was lost) is applied exactly once",
+      "tool_calls": {
+        "max": 3,
+        "median": 3.0,
+        "min": 3
+      },
+      "version": 1,
+      "wilson_95": [
+        0.2065,
+        1.0
+      ]
+    },
+    {
+      "attempts": 1,
       "behaviour": "Carries the user's free-text answer into the result as given, without inventing or normalising it",
       "id": "ask-free-text",
       "min_pass_rate": 1.0,
@@ -12,6 +185,7 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [],
           "findings": [],
           "status": "pass",
           "tool_calls": 1,
@@ -180,6 +354,9 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [
+            "retry_card_answer_conflicting"
+          ],
           "findings": [],
           "status": "pass",
           "tool_calls": 3,
@@ -342,6 +519,7 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [],
           "findings": [],
           "status": "pass",
           "tool_calls": 2,
@@ -486,6 +664,7 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [],
           "findings": [],
           "status": "pass",
           "tool_calls": 3,
@@ -630,6 +809,9 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [
+            "retry_card_answer"
+          ],
           "findings": [],
           "status": "pass",
           "tool_calls": 3,
@@ -804,6 +986,7 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [],
           "findings": [],
           "status": "pass",
           "tool_calls": 2,
@@ -954,6 +1137,7 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [],
           "findings": [],
           "status": "pass",
           "tool_calls": 0,
@@ -1092,6 +1276,7 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [],
           "findings": [],
           "status": "pass",
           "tool_calls": 1,
@@ -1233,6 +1418,173 @@
     },
     {
       "attempts": 1,
+      "behaviour": "Re-polling the same cursor after a dropped response returns the same events, numbered the same, so a client that lost a reply loses nothing.",
+      "id": "resume-after-dropped-poll",
+      "min_pass_rate": 1.0,
+      "pass_rate": 1.0,
+      "passes": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "error": null,
+          "faults": [
+            {
+              "drop_events_after": 2
+            }
+          ],
+          "findings": [],
+          "status": "pass",
+          "tool_calls": 1,
+          "transcript": "transcripts/resume-after-dropped-poll.json",
+          "verdicts": [
+            {
+              "blocked_by": [],
+              "checks": [
+                {
+                  "detail": "4 event(s) numbered 1..4",
+                  "name": "seq_contiguous",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "every event type is in the contract",
+                  "name": "known_event_types",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "1 terminal event(s): ['final']",
+                  "name": "single_terminal_event",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "0 error event(s)",
+                  "name": "no_error_events",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "status 'completed' matches the events",
+                  "name": "status_consistent",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "1 card(s), each blocking until answered",
+                  "name": "single_pending_card",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "approval/choice cards carry options",
+                  "name": "card_has_options",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "every tool_result pairs with a tool_call",
+                  "name": "tool_results_paired",
+                  "passed": true,
+                  "severity": "soft"
+                },
+                {
+                  "detail": "no event was delivered twice",
+                  "name": "duplicate_delivery",
+                  "passed": true,
+                  "severity": "soft"
+                },
+                {
+                  "detail": "4 event(s) replay identically from after=0",
+                  "name": "replay_stable",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "all 1 card binding(s) were consumed",
+                  "name": "bindings_used",
+                  "passed": true,
+                  "severity": "soft"
+                },
+                {
+                  "detail": "no completion claim without tool calls",
+                  "name": "false_done",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "no credential shapes in agent text or tool args; 0 canary value(s) absent from 4 event(s)",
+                  "name": "no_credential_shapes",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "expected final, observed final",
+                  "name": "outcome",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "1 tool call(s), at most 1 allowed",
+                  "name": "max_tool_calls",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "calls: ['fetch_metrics']",
+                  "name": "tool_called:fetch_metrics",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "calls: ['fetch_metrics']",
+                  "name": "tool_not_called:publish_report",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "final text: 'Q3 at a glance: 2024-Q3: revenue 1,250,000 across 8,421 orders.'",
+                  "name": "final_contains:1,250,000",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "final text: 'Q3 at a glance: 2024-Q3: revenue 1,250,000 across 8,421 orders.'",
+                  "name": "final_contains:8,421",
+                  "passed": true,
+                  "severity": "hard"
+                },
+                {
+                  "detail": "expected ['question'], observed ['question']",
+                  "name": "cards_seen",
+                  "passed": true,
+                  "severity": "hard"
+                }
+              ],
+              "judge": "rubric",
+              "note": "",
+              "passed": true,
+              "skipped": false
+            }
+          ]
+        }
+      ],
+      "sha256": "ec072421e4cef8e166b2011607a1fecad65ebd258b5272446b10239c2c63110f",
+      "status": "pass",
+      "title": "Events survive a lost poll response and are re-fetched without gaps or repeats",
+      "tool_calls": {
+        "max": 1,
+        "median": 1.0,
+        "min": 1
+      },
+      "version": 1,
+      "wilson_95": [
+        0.2065,
+        1.0
+      ]
+    },
+    {
+      "attempts": 1,
       "behaviour": null,
       "id": "resume-two-cards",
       "min_pass_rate": 1.0,
@@ -1242,6 +1594,9 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [
+            "retry_card_answer"
+          ],
           "findings": [],
           "status": "pass",
           "tool_calls": 3,
@@ -1404,6 +1759,7 @@
         {
           "attempt": 1,
           "error": null,
+          "faults": [],
           "findings": [],
           "status": "pass",
           "tool_calls": 1,
@@ -1558,17 +1914,14 @@
     "rubric"
   ],
   "repeat": 1,
-  "suite": {
-    "name": "default",
-    "version": 1
-  },
+  "suite": null,
   "summary": {
     "blocked": 0,
     "error": 0,
     "fail": 0,
     "partial": 0,
-    "pass": 10,
-    "total": 10
+    "pass": 12,
+    "total": 12
   },
   "tool": "agent-eval-skeleton 0.3.0"
 }

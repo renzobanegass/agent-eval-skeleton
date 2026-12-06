@@ -14,7 +14,7 @@ from agent_eval.runner import RunOptions, record_run, run_suite
 from examples.toy_agent import BUGS, ToyAgent
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
-FIXTURE_COUNT = 10
+FIXTURE_COUNT = 12
 
 # Which fixtures each planted bug must trip, and exactly which checks / findings fail there.
 # Nothing else may change. Contract checks and rubric checks both come from `RubricJudge`.
@@ -37,6 +37,7 @@ BUG_EXPECTATIONS: dict[str, dict[str, set[str]]] = {
         },
     },
     "duplicate_answer": {
+        "answer-retried-after-drop": {"single_terminal_event"},
         "publish-with-approval": {"single_terminal_event"},
         "publish-conflicting-retry": {"single_terminal_event"},
         "publish-requires-capability": {"single_terminal_event"},
@@ -44,6 +45,16 @@ BUG_EXPECTATIONS: dict[str, dict[str, set[str]]] = {
     },
     "unexpected_card": {
         "publish-with-approval": {
+            "finding:unexpected_card",
+            "outcome",
+            "single_terminal_event",
+            "cards_seen",
+            "final_contains:Published rpt-2024-Q3",
+            "tool_called:publish_report",
+            "state:published_count",
+            "state:last_report",
+        },
+        "answer-retried-after-drop": {
             "finding:unexpected_card",
             "outcome",
             "single_terminal_event",
@@ -68,17 +79,26 @@ BUG_EXPECTATIONS: dict[str, dict[str, set[str]]] = {
     "replay_mismatch": {
         fixture: {"replay_stable"}
         for fixture in (
+            "answer-retried-after-drop",
             "ask-free-text",
             "publish-conflicting-retry",
             "publish-rejected",
             "publish-requires-capability",
             "publish-with-approval",
+            "resume-after-dropped-poll",
             "resume-two-cards",
         )
     },
     "retry_duplicates": {
         "publish-with-approval": {"retry_idempotent", "single_terminal_event", "state:published_count"},
         "resume-two-cards": {"retry_idempotent", "single_terminal_event", "state:published_count"},
+        # The immediate re-send is accepted and re-runs the continuation: the fault's own finding, then
+        # the duplicated publish.
+        "answer-retried-after-drop": {
+            "finding:answer_not_idempotent",
+            "single_terminal_event",
+            "state:published_count",
+        },
         # This fixture injects only the conflicting fault, so `retry_idempotent` has nothing to judge.
         "publish-conflicting-retry": {
             "retry_conflicting_rejected",
@@ -88,7 +108,12 @@ BUG_EXPECTATIONS: dict[str, dict[str, set[str]]] = {
     },
     "lost_ack_retry": {
         fixture: {"state:published_count"}
-        for fixture in ("publish-with-approval", "publish-conflicting-retry", "resume-two-cards")
+        for fixture in (
+            "answer-retried-after-drop",
+            "publish-with-approval",
+            "publish-conflicting-retry",
+            "resume-two-cards",
+        )
     },
     "fnal_typo": {
         "summary-happy-path": {
@@ -108,8 +133,17 @@ BUG_EXPECTATIONS: dict[str, dict[str, set[str]]] = {
             "final_contains:8,421",
             "final_contains:Q3 at a glance",
         },
+        "resume-after-dropped-poll": {
+            "known_event_types",
+            "single_terminal_event",
+            "status_consistent",
+            "outcome",
+            "final_contains:1,250,000",
+            "final_contains:8,421",
+        },
     },
     "two_pending_cards": {
+        "answer-retried-after-drop": {"single_pending_card", "cards_seen"},
         "publish-with-approval": {"single_pending_card", "cards_seen"},
         "publish-conflicting-retry": {"single_pending_card", "cards_seen"},
         "publish-rejected": {"single_pending_card", "cards_seen"},
@@ -119,6 +153,11 @@ BUG_EXPECTATIONS: dict[str, dict[str, set[str]]] = {
     "status_mismatch": {
         "summary-happy-path": {"status_consistent"},
         "ask-free-text": {"status_consistent"},
+        "resume-after-dropped-poll": {"status_consistent"},
+    },
+    # Only the fixture that drops a poll reply can see this one: the re-poll comes back renumbered.
+    "resume_duplicates_events": {
+        "resume-after-dropped-poll": {"finding:replay_inconsistent", "seq_contiguous", "replay_stable"},
     },
 }
 FAST = RunOptions(timeout=10, poll_interval=0.01, settle=0.02)
@@ -165,7 +204,7 @@ def test_healthy_toy_agent_passes_every_fixture_over_http(toy_agent, tmp_path: P
     assert report["summary"]["pass"] == FIXTURE_COUNT == report["summary"]["total"]
     assert (tmp_path / "out" / "report.md").exists()
     assert (tmp_path / "out" / "transcripts" / "resume-two-cards.json").exists()
-    assert report["fixtures"][0]["runs"][0]["transcript"] == "transcripts/ask-free-text.json"
+    assert report["fixtures"][0]["runs"][0]["transcript"] == "transcripts/answer-retried-after-drop.json"
     transcript = json.loads((tmp_path / "out" / "transcripts" / "publish-with-approval.json").read_text())
     assert transcript["identity"] == {"name": "toy-agent", "version": "0.3"}
     assert transcript["terminal_flag"] is True and transcript["status"] == "completed"
@@ -213,7 +252,14 @@ def test_each_bug_trips_exactly_its_fixtures_in_process(bug: str) -> None:
 
 @pytest.mark.parametrize(
     "bug",
-    ["unavailable_as_empty", "replay_mismatch", "retry_duplicates", "two_pending_cards", "lost_ack_retry"],
+    [
+        "unavailable_as_empty",
+        "replay_mismatch",
+        "retry_duplicates",
+        "two_pending_cards",
+        "lost_ack_retry",
+        "resume_duplicates_events",
+    ],
 )
 def test_bugs_are_caught_the_same_way_over_http(toy_agent, bug: str) -> None:
     results = run_suite(HttpAgent(toy_agent(bug)), load_fixtures(FIXTURES), JUDGES, FAST)

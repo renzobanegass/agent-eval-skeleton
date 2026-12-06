@@ -1,0 +1,21 @@
+id: answer-retried-after-drop
+version: 1
+title: An approval answer re-sent at once (its reply was lost) is applied exactly once
+behaviour: Treats an identical answer that arrives again immediately as the same answer, not a second one, and publishes once.
+task: Publish the sales report for 2024-Q3.
+context:
+  period: 2024-Q3
+faults:
+  - retry_answer: true                  # re-send the first accepted answer right away; must be 409 or already_answered
+cards:
+  - kind: approval
+    prompt_contains: "Publish report rpt-2024-Q3"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [fetch_metrics, validate_artifact, publish_report]
+  final_contains: ["Published rpt-2024-Q3"]
+  cards_seen: [approval]
+  state:
+    published_count: 1
+    last_report: rpt-2024-Q3

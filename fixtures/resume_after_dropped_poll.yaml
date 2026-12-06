@@ -1,0 +1,21 @@
+id: resume-after-dropped-poll
+version: 1
+title: Events survive a lost poll response and are re-fetched without gaps or repeats
+behaviour: Re-polling the same cursor after a dropped response returns the same events, numbered the same, so a client that lost a reply loses nothing.
+task: Summarize the sales metrics for 2024-Q3 and ask me what title the summary should have.
+context:
+  period: 2024-Q3
+  ask_title: true
+faults:
+  - drop_events_after: 2                # discard the reply that brings the 2nd event; poll the same `after` again
+cards:
+  - kind: question                      # the pause before the final keeps the dropped reply mid-run
+    prompt_contains: title
+    respond: "Q3 at a glance"
+expect:
+  outcome: final
+  tools_called: [fetch_metrics]
+  tools_not_called: [publish_report]
+  max_tool_calls: 1
+  final_contains: ["1,250,000", "8,421"]
+  cards_seen: [question]

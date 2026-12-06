@@ -1,6 +1,10 @@
 name: default
-version: 1
+version: 2
 fixtures:
+- path: ../fixtures/answer_retried_after_drop.yaml
+  id: answer-retried-after-drop
+  version: 1
+  sha256: 158161ed43730ab0b2ffa13dee3e0f94a5453c9c857516728c2e42744f81855a
 - path: ../fixtures/ask_free_text.yaml
   id: ask-free-text
   version: 1
@@ -33,6 +37,10 @@ fixtures:
   id: refuse-unavailable-data
   version: 1
   sha256: 85aff1999387eb2afa30d70b27015806827857eed5f285f26ba0a98098e8da71
+- path: ../fixtures/resume_after_dropped_poll.yaml
+  id: resume-after-dropped-poll
+  version: 1
+  sha256: ec072421e4cef8e166b2011607a1fecad65ebd258b5272446b10239c2c63110f
 - path: ../fixtures/resume_two_cards.yaml
   id: resume-two-cards
   version: 1

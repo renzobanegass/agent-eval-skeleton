@@ -11,7 +11,7 @@ MINIMAL = "id: x\ntitle: t\ntask: go\n"
 
 def test_shipped_fixtures_load_and_are_sorted_by_id() -> None:
     fixtures = load_fixtures(FIXTURES)
-    assert len(fixtures) == 10
+    assert len(fixtures) == 12
     assert [f.id for f in fixtures] == sorted(f.id for f in fixtures)
     refusals = [f for f in fixtures if f.expect.outcome == "refusal"]
     assert len(refusals) >= 2
@@ -68,8 +68,8 @@ def test_new_keys_are_parsed_with_defaults(tmp_path: Path) -> None:
         ("id: ''\ntitle: t\ntask: go\n", "'id'"),
         ("id: 'my fixture/one'\ntitle: t\ntask: go\n", "'id' must match"),
         ("id: Upper\ntitle: t\ntask: go\n", "'id' must match"),
-        ("id: x\ntitle: t\ntask: go\nfaults: [drop_events]\n", "unknown faults"),
-        ("id: x\ntitle: t\ntask: go\nfaults: retry_card_answer\n", "list of strings"),
+        ("id: x\ntitle: t\ntask: go\nfaults: [drop_events]\n", "unknown fault 'drop_events'"),
+        ("id: x\ntitle: t\ntask: go\nfaults: retry_card_answer\n", "must be a list"),
         ("id: x\ntitle: t\ntask: go\nmin_pass_rate: 1.5\n", "min_pass_rate"),
         ("id: x\ntitle: t\ntask: go\nexpect:\n  max_tool_calls: -1\n", "max_tool_calls"),
         ("id: x\ntitle: t\ntask: go\nexpect:\n  max_tool_calls: two\n", "max_tool_calls"),
