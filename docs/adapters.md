@@ -281,6 +281,21 @@ lines including the scripted model and the fake tools, with its own README descr
 structured `Refusal` → `refusal`) and its honest limits. It is the example to
 copy when your framework has deferred tools.
 
+## Coding-agent CLIs (Claude Code, Codex)
+
+See `examples/claude_code_agent/` and `examples/codex_agent/`, built on the same
+kit plus `examples/cli_shared/`. The pattern when the agent is an external
+process you cannot import: give it the fixtures' tools as an MCP server that
+relays every call to the run over a loopback HTTP endpoint (the **bridge**), so
+the run executes the tools, emits `tool_call` / `tool_result` and keeps the side
+effects; turn the process's permission seam into the approval card (Claude Code:
+a PreToolUse hook that POSTs to the bridge and blocks; Codex `exec`: none exists,
+so the tool asks before acting); map the process's event stream to `message`,
+built-in-tool `tool_call` / `tool_result` and `final`; and run it in a temporary
+workspace with the user's own configuration excluded. Each README has the
+mapping table, the exact command line and the limits; the measured results are
+in [findings/cli-agents-2026-12.md](findings/cli-agents-2026-12.md).
+
 ## Non-Python agents
 
 Implement the contract directly; it is small on purpose. The checklist, in the
