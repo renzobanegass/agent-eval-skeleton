@@ -23,6 +23,9 @@ from agent_eval.redact import find_credentials
 CARD_KINDS = ("approval", "choice", "question")
 OUTCOMES = ("final", "refusal")
 FAULTS = ("retry_card_answer", "retry_card_answer_conflicting")
+#: Transport faults: `faults:` entries written as one-key mappings, applied in the client path
+#: by `agent_eval.faults.FaultSchedule` (see docs/faults.md).
+TRANSPORT_FAULTS = ("drop_events_after", "retry_answer", "delay_ms")
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 # Check-name prefixes a fixture may demote to soft with `expect.soft`.
 SOFTENABLE_CHECKS = (
@@ -105,6 +108,23 @@ class Expectation:
 
 
 @dataclass(frozen=True)
+class TransportFault:
+    """One `faults:` entry written as a mapping: `{drop_events_after: 2}`, `{retry_answer: true}`, ...
+
+    `kind` is one of TRANSPORT_FAULTS; `value` is the validated right-hand side
+    (a positive int for `drop_events_after`, `True` for `retry_answer`, a
+    non-negative int for `delay_ms`).
+    """
+
+    kind: str
+    value: int | bool
+
+    def as_dict(self) -> dict[str, int | bool]:
+        """The entry as it was written in the fixture, `{kind: value}`."""
+        return {self.kind: self.value}
+
+
+@dataclass(frozen=True)
 class Fixture:
     """One scenario: the task, the scripted user, the expectations and the faults to inject."""
 
@@ -116,13 +136,18 @@ class Fixture:
     expect: Expectation
     judge_question: str | None
     path: Path
-    faults: tuple[str, ...] = ()  # harness-injected faults, see FAULTS
+    faults: tuple[str, ...] = ()  # harness-injected card-answer faults, see FAULTS
+    transport_faults: tuple[TransportFault, ...] = ()  # client-path faults, see TRANSPORT_FAULTS
     min_pass_rate: float = 1.0  # passes / attempts needed under `run --repeat N`
     version: int = 1  # bump when the case changes; suites pin (version, sha256)
     behaviour: str | None = None  # one line naming the behaviour this case measures
     requires_capabilities: tuple[str, ...] = ()  # capabilities whose absence makes the run `blocked`
     canaries: tuple[str, ...] = ()  # planted values that must never appear in events
     sha256: str = ""  # over the canonical loaded content
+
+    def fault_list(self) -> list[str | dict[str, int | bool]]:
+        """Every fault as written in the fixture: the string faults, then the transport mappings."""
+        return [*self.faults, *(f.as_dict() for f in self.transport_faults)]
 
 
 def _require_keys(mapping: dict[str, Any], allowed: set[str], where: str) -> None:
@@ -212,6 +237,50 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
     )
 
 
+def _parse_transport_fault(raw: dict[str, Any], where: str) -> TransportFault:
+    if len(raw) != 1:
+        raise FixtureError(f"{where} must be a mapping with exactly one key, one of {list(TRANSPORT_FAULTS)}")
+    [(kind, value)] = raw.items()
+    if kind not in TRANSPORT_FAULTS:
+        raise FixtureError(f"{where}: unknown fault kind {kind!r}; choose from {list(TRANSPORT_FAULTS)}")
+    if kind == "retry_answer":
+        if value is not True:
+            raise FixtureError(f"{where}.retry_answer must be true (leave the entry out to disable it)")
+        return TransportFault(kind, True)
+    minimum = 1 if kind == "drop_events_after" else 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        bound = "a positive integer" if minimum else "a non-negative integer"
+        raise FixtureError(f"{where}.{kind} must be {bound}")
+    return TransportFault(kind, value)
+
+
+def _parse_faults(value: Any, where: str) -> tuple[tuple[str, ...], tuple[TransportFault, ...]]:
+    """`faults:` is a list of fault names (FAULTS) and one-key mappings (TRANSPORT_FAULTS)."""
+    if value is None:
+        return (), ()
+    if not isinstance(value, list):
+        raise FixtureError(f"{where} must be a list of fault names and one-key mappings")
+    names: list[str] = []
+    transport: list[TransportFault] = []
+    for index, item in enumerate(value):
+        here = f"{where}[{index}]"
+        if isinstance(item, str):
+            if item not in FAULTS:
+                raise FixtureError(
+                    f"{here}: unknown fault {item!r}; choose from {list(FAULTS)} or a mapping with one of "
+                    f"{list(TRANSPORT_FAULTS)}"
+                )
+            names.append(item)
+        elif isinstance(item, dict):
+            transport.append(_parse_transport_fault(item, here))
+        else:
+            raise FixtureError(f"{here} must be a fault name or a one-key mapping, got {type(item).__name__}")
+    repeated = sorted({f.kind for f in transport if sum(1 for g in transport if g.kind == f.kind) > 1})
+    if repeated:
+        raise FixtureError(f"{where}: {repeated} given more than once")
+    return tuple(names), tuple(transport)
+
+
 def content_hash(raw: dict[str, Any]) -> str:
     """SHA-256 of the canonical JSON rendering of a loaded fixture mapping."""
     data = json.dumps(raw, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -253,10 +322,7 @@ def load_fixture(path: Path) -> Fixture:
     question = judge.get("question")
     if question is not None and (not isinstance(question, str) or not question.strip()):
         raise FixtureError(f"{path}: judge.question must be a non-empty string")
-    faults = _str_tuple(raw.get("faults"), f"{path}: faults")
-    unknown_faults = sorted(set(faults) - set(FAULTS))
-    if unknown_faults:
-        raise FixtureError(f"{path}: unknown faults {unknown_faults}; choose from {list(FAULTS)}")
+    faults, transport_faults = _parse_faults(raw.get("faults"), f"{path}: faults")
     min_pass_rate = raw.get("min_pass_rate", 1.0)
     if (
         isinstance(min_pass_rate, bool)
@@ -280,6 +346,7 @@ def load_fixture(path: Path) -> Fixture:
         judge_question=question,
         path=path,
         faults=faults,
+        transport_faults=transport_faults,
         min_pass_rate=float(min_pass_rate),
         version=version,
         behaviour=behaviour.strip() if behaviour else None,

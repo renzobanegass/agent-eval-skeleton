@@ -32,6 +32,7 @@ class Transcript:
     events: list[dict[str, Any]] = field(default_factory=list)
     answers: list[dict[str, Any]] = field(default_factory=list)
     retries: list[dict[str, Any]] = field(default_factory=list)  # injected duplicate card answers
+    injections: list[dict[str, Any]] = field(default_factory=list)  # transport faults that fired (faults.py)
     replay: list[dict[str, Any]] | None = None  # events re-fetched from after=0
     findings: list[Finding] = field(default_factory=list)
     status: str | None = None
@@ -87,6 +88,7 @@ class Transcript:
             "events": self.events,
             "simulated_user_answers": self.answers,
             "injected_retries": self.retries,
+            "injected_faults": self.injections,
             "final_status": self.status,
             "final_state": self.state,
             "terminal_flag": self.terminal_flag,

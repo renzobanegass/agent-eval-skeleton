@@ -22,6 +22,12 @@ next card or its end) and are recorded under `transcript.retries` as
 `rejected` means "the retry changed nothing": a `CardNotPending` (409), or for
 identical retries also an `already_answered` reply. The contract checks
 (agent_eval/contract.py) grade the records.
+
+The transport faults (`faults:` mappings such as `drop_events_after`,
+`retry_answer`, `delay_ms`) are not injected here: `_drive` builds a
+`FaultSchedule` from the fixture and wraps the run in a `FaultedRun`
+(agent_eval/faults.py), so the same code faults the HTTP client and an
+in-process run. What fired is recorded under `transcript.injections`.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agent_eval.faults import FaultSchedule
 from agent_eval.fixtures import Fixture
 from agent_eval.judge import Judge
 from agent_eval.protocol import (
@@ -257,13 +264,31 @@ def _answer_card(
     return True
 
 
+def _resolved_twice(transcript: Transcript) -> None:
+    """A re-sent answer (`retry_answer`) must not produce a second `card_resolved` for its card."""
+    for injection in transcript.injections:
+        if injection.get("kind") != "retry_answer":
+            continue
+        card_id = injection.get("card_id")
+        resolutions = [e for e in transcript.events_of("card_resolved") if e.get("card_id") == card_id]
+        if len(resolutions) > 1:
+            transcript.findings.append(
+                _finding(
+                    "duplicate_delivery",
+                    f"card_resolved for card {card_id} was emitted {len(resolutions)} times "
+                    f"(seq {[e.get('seq') for e in resolutions]}) after its answer was re-sent",
+                )
+            )
+
+
 def _drive(agent: Agent, fixture: Fixture, options: RunOptions, transcript: Transcript) -> None:
     user = SimulatedUser(fixture.cards)
-    run = agent.start(fixture.task, fixture.context)
-    run_id = getattr(run, "run_id", None)
+    started = agent.start(fixture.task, fixture.context)
+    run_id = getattr(started, "run_id", None)
     if not isinstance(run_id, str) or not run_id:
         raise ContractViolation("start() returned a run without a string run_id")
     transcript.run_id = run_id
+    run = FaultSchedule.from_fixture(fixture).wrap(started, transcript)
     deadline = time.monotonic() + options.timeout
     seen = 0
     planned: list[tuple[str, str, str]] = []  # retries to inject once the agent is quiet
@@ -289,6 +314,7 @@ def _drive(agent: Agent, fixture: Fixture, options: RunOptions, transcript: Tran
             transcript.ended = "timeout"
             break
         time.sleep(options.poll_interval)
+    _resolved_twice(transcript)
     _record_state(run, transcript)
     if transcript.ended == "done":
         transcript.replay, _ = _validated_events(run.events(after=0))
@@ -351,7 +377,7 @@ def run_attempt(
     verdicts = [judge.judge(fixture, transcript) for judge in judges] if not error else []
     findings = [f for f in transcript.findings if f.kind not in ERROR_FINDINGS]
     status = decide_status(verdicts, findings, error)
-    return AttemptResult(attempt, status, verdicts, findings, error, transcript)
+    return AttemptResult(attempt, status, verdicts, findings, error, transcript, fixture.fault_list())
 
 
 def run_fixture(

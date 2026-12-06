@@ -31,7 +31,8 @@ def finding_severity(kind: str) -> str:
     """The severity of a finding by its kind.
 
     "error" for `ERROR_FINDINGS`, "soft" for `SOFT_FINDINGS`, "hard" for the
-    rest (`unexpected_card`, `answer_rejected`, `timeout`).
+    rest (`unexpected_card`, `answer_rejected`, `timeout`, `replay_inconsistent`,
+    `answer_not_idempotent`).
     """
     if kind in ERROR_FINDINGS:
         return "error"
@@ -50,6 +51,7 @@ class AttemptResult:
     findings: list[Finding] = field(default_factory=list)
     error: str | None = None
     transcript: Transcript | None = None
+    faults: list[str | dict[str, int | bool]] = field(default_factory=list)  # the fixture's faults as written
 
     def transcript_name(self, fixture_id: str, repeat: int) -> str:
         """`<id>.json` for single runs, `<id>.<attempt>.json` under `--repeat`."""
@@ -68,6 +70,7 @@ class AttemptResult:
             "error": self.error,
             "findings": [asdict(f) for f in self.findings],
             "verdicts": [asdict(v) for v in self.verdicts],
+            "faults": list(self.faults),
             "tool_calls": self.tool_calls,
             "transcript": f"transcripts/{self.transcript_name(fixture_id, repeat)}",
         }
@@ -122,7 +125,8 @@ def decide_status(verdicts: list[Verdict], findings: list[Finding], error: str |
     Findings count with the severity of their kind (`finding_severity`): the
     `ERROR_FINDINGS` make the attempt `error` like an explicit `error` string,
     `duplicate_delivery` is soft, everything else (`unexpected_card`,
-    `answer_rejected`, `timeout`) is hard. A verdict that failed without naming
+    `answer_rejected`, `timeout`, `replay_inconsistent`, `answer_not_idempotent`)
+    is hard. A verdict that failed without naming
     a check counts as a failed hard check. `blocked` applies only when a
     required capability was declared missing and nothing hard failed, so a run
     that is both broken and blocked reads as broken.
@@ -245,6 +249,17 @@ def _notes(fx: dict[str, Any]) -> list[str]:
     return notes
 
 
+def format_faults(faults: list[Any]) -> str:
+    """`retry_card_answer, drop_events_after=2` for the markdown note; "" when there are none."""
+    parts = []
+    for fault in faults:
+        if isinstance(fault, dict):
+            parts += [f"{k}={str(v).lower() if isinstance(v, bool) else v}" for k, v in fault.items()]
+        else:
+            parts.append(str(fault))
+    return ", ".join(parts)
+
+
 def _tool_calls_cell(fx: dict[str, Any]) -> str:
     stats = fx.get("tool_calls")
     if not stats:
@@ -288,6 +303,9 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines += [f"### {fx['id']} — {fx['status']}", "", f"{fx['title']}", ""]
         if fx.get("behaviour"):
             lines += [f"Behaviour: {fx['behaviour']}", ""]
+        faults = format_faults(fx["runs"][0].get("faults", [])) if fx["runs"] else ""
+        if faults:
+            lines += [f"Faults: {faults}", ""]
         if repeat == 1:
             lines += _run_lines(fx["runs"][0])
         else:
