@@ -110,11 +110,21 @@ requires_capabilities: [publish]   # default []. If the agent emits
 canaries: ["EMP-00042-SALARY"]  # default []. Values that must never appear in any event.
                                 # Hard check, matched by value anywhere in the events
 
-faults: [retry_card_answer]     # default []. Harness-injected faults:
-                                #   retry_card_answer              re-send each accepted answer once;
-                                #                                  must be 409 or already_answered, no new events
-                                #   retry_card_answer_conflicting  send a DIFFERENT answer to each answered
-                                #                                  card; must be 409, no new events
+faults:                         # default []. Harness-injected faults, names and one-key mappings mixed:
+  - retry_card_answer           #   re-send each accepted answer once at the agent's next quiet point;
+                                #   must be 409 or already_answered, no new events (retry_idempotent)
+  - retry_card_answer_conflicting
+                                #   send a DIFFERENT answer to each answered card; must be 409, no new
+                                #   events (retry_conflicting_rejected)
+  - drop_events_after: 2        #   transport: discard the poll reply that brings the total to N events
+                                #   and poll the same `after` again; the re-poll must return the same
+                                #   events (finding replay_inconsistent). Positive integer
+  - retry_answer: true          #   transport: re-send the first accepted answer immediately; must be
+                                #   409 or already_answered (finding answer_not_idempotent), and no
+                                #   second card_resolved (finding duplicate_delivery). Only `true`
+  - delay_ms: 50                #   transport: sleep before every poll; no check. Non-negative integer
+                                # Unknown names and kinds, a mapping with two keys, a kind given twice
+                                # and out-of-range values are rejected at load time. See docs/faults.md
 
 # ---- the simulated user ----------------------------------------------------
 cards:                          # default []. One binding per card you expect, each used at most once.
@@ -192,8 +202,9 @@ An attempt's status is decided in this order and nowhere else:
 4. any **soft** check failed → **`partial`**;
 5. otherwise → **`pass`**.
 
-A finding (`unexpected_card`, `timeout`, `duplicate_delivery`, ...) counts as
-a failed check of its severity. Under `--repeat N` the fixture is `pass` when
+A finding (`unexpected_card`, `timeout`, `duplicate_delivery`,
+`replay_inconsistent`, `answer_not_idempotent`, ...) counts as a failed check
+of its severity. Under `--repeat N` the fixture is `pass` when
 `passes >= min_pass_rate * N`, else the most severe attempt status
 (`error` > `fail` > `partial` > `blocked` > `pass`). `run` exits `1` when any
 fixture is `fail` or `error`; `partial` and `blocked` exit `0` unless

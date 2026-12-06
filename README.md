@@ -259,6 +259,30 @@ at load time (`agent-eval validate --fixtures fixtures/`).
 schema and the doctrine: one behaviour per fixture, name the behaviour not the
 scenario, start from nothing, no secrets, plant canaries.
 
+### Transport faults
+
+`faults:` entries written as one-key mappings make the harness behave like a
+client with a bad network, in the client path, so the resume and replay
+guarantees of the contract are tested against any agent without its
+cooperation:
+
+- `drop_events_after: N` discards the poll reply that brings the total to `N`
+  events and polls the same `after` again; the re-poll must return the same
+  events unchanged (hard finding `replay_inconsistent`, and `seq_contiguous`
+  sees any gap).
+- `retry_answer: true` re-sends the first accepted card answer immediately, as a
+  client whose acknowledgement was lost does; the reply must be `409` or
+  `already_answered` (hard finding `answer_not_idempotent`), and a second
+  `card_resolved` is reported as `duplicate_delivery`.
+- `delay_ms: N` sleeps before every poll; no check, it makes timing bugs
+  visible.
+
+The attempt record gains `faults` and the transcript `injections` (what was
+dropped or re-sent, and the agent's reaction). `resume-after-dropped-poll` and
+`answer-retried-after-drop` ship with the suite, and `TOY_AGENT_BUG=resume_duplicates_events`
+is the regression only the first one catches. [docs/faults.md](docs/faults.md)
+has the semantics and how to add a kind.
+
 ## The verdict
 
 Every attempt is graded by the contract checks (always on), the rubric checks
@@ -296,7 +320,8 @@ that (`tests/test_end_to_end.py`):
 | `lost_ack_retry` | loses the publish tool's acknowledgement once and re-issues the call, so the report is published twice | `state:published_count` on the three fixtures that publish |
 | `fnal_typo` | emits an event of unknown type `fnal` instead of `final` | `known_event_types`, `single_terminal_event`, `status_consistent` (and the `outcome` / `final_contains` checks that needed a `final`) |
 | `two_pending_cards` | emits a second card before the approval card is answered | `single_pending_card` (`cards_seen` where the fixture lists the cards) |
-| `status_mismatch` | emits `final` but reports `status: failed` | `status_consistent` on the two summary-only fixtures |
+| `status_mismatch` | emits `final` but reports `status: failed` | `status_consistent` on the three summary-only fixtures |
+| `resume_duplicates_events` | takes a live re-poll of a cursor it already served for a reconnect and re-emits the events as fresh ones instead of re-reading its log | `resume-after-dropped-poll` only (fault `drop_events_after`): finding `replay_inconsistent`, `seq_contiguous`, `replay_stable` |
 
 `TOY_MISSING_CAPABILITY=publish` makes the healthy agent emit
 `capability_unavailable` instead of publishing, which is how the shipped
@@ -426,7 +451,7 @@ the baseline, and keep the rest.
 
 ## What this is not
 
-- **Not a benchmark.** Ten fixtures against a scripted agent prove the harness
+- **Not a benchmark.** Twelve fixtures against a scripted agent prove the harness
   works; they say nothing about any real model. Your fixtures and your agent
   carry the meaning.
 - **Not an LLM simulated user, by design.** The user is a list of bindings

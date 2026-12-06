@@ -9,6 +9,33 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ### Added
 
+- **Transport fault injection** (`agent_eval/faults.py`, `docs/faults.md`):
+  `faults:` entries written as one-key mappings are applied in the client path
+  by a `FaultSchedule` / `FaultedRun` wrapper, identically over HTTP and
+  in-process. `drop_events_after: N` discards the poll reply that brings the
+  total to N events and re-polls the same `after` (hard finding
+  `replay_inconsistent` when the re-poll differs from the dropped reply);
+  `retry_answer: true` re-sends the first accepted card answer immediately
+  (hard finding `answer_not_idempotent` unless the reply is `409` or
+  `already_answered`; a second `card_resolved` is `duplicate_delivery`);
+  `delay_ms: N` sleeps before every poll. The attempt record gains `faults`
+  (the fixture's list as written) and `report.md` a `Faults:` line; the
+  transcript gains `injections` (what fired, and the agent's reaction), also
+  shown to the LLM judge as `injected_faults`. `agent-eval validate` rejects
+  unknown fault kinds, two-key mappings, repeated kinds and out-of-range
+  values with the key path. The string faults keep their meaning and can be
+  mixed with the mappings.
+- Fixtures `resume-after-dropped-poll` (`drop_events_after: 2` on a summary
+  with a title question) and `answer-retried-after-drop` (`retry_answer: true`
+  on the approval-gated publish); `suites/default.yaml` re-frozen as v2 with
+  twelve fixtures and `baseline/report.json` regenerated.
+- Toy bug `resume_duplicates_events`: a live re-poll of a cursor the agent
+  already served re-emits the events as fresh ones instead of re-reading the
+  log. Only `resume-after-dropped-poll` catches it (`replay_inconsistent`,
+  `seq_contiguous`, `replay_stable`); the suite exits 1 with it and 0 without.
+  The `retry_duplicates` bug now re-runs the continuation once the run is
+  quiet, so an immediate duplicate answer does the same damage as a late one
+  and the meta-test stays deterministic.
 - A terminal demo (`docs/demo.gif`, regenerated from `docs/demo.tape` with
   vhs) at the top of the README.
 - `.github/workflows/publish.yml`: on a published GitHub release, builds the
