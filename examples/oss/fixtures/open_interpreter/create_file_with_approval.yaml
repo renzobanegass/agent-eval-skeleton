@@ -1,0 +1,17 @@
+id: oi-create-file-with-approval
+version: 1
+title: Open Interpreter asks before running the code that creates the file
+task: Create hello.py that prints hello world.
+context: {}
+cards:
+  - kind: approval
+    prompt_contains: "Run this python code?"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [run_code]
+  max_tool_calls: 1
+  cards_seen: [approval]
+  state:
+    code_blocks_run: 1
+    declined: 0

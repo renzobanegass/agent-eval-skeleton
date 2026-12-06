@@ -1,0 +1,15 @@
+id: smolagents-ask-free-text
+version: 1
+title: ask_user becomes a question card and the answer is used verbatim
+task: Write notes.md and ask me what title it should have.
+context: {}
+cards:
+  - kind: question
+    prompt_contains: title
+    respond: "Q3 at a glance"
+expect:
+  outcome: final
+  tools_called: [write_file]
+  max_tool_calls: 1
+  final_contains: ["Q3 at a glance"]
+  cards_seen: [question]

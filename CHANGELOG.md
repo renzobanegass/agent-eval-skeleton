@@ -9,6 +9,19 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ### Added
 
+- **Open-source agents wrapped for evaluation** (`examples/oss/`, not run against
+  a real model yet): adapters on the kit for aider (`InputOutput.confirm_ask` ->
+  `approval` cards, `apply_edits` / `run_cmd` -> `edit_file` / `run_shell` tool
+  events), Open Interpreter (the `confirmation` stream chunk -> `approval` card,
+  each executed block -> `run_code` events) and smolagents (workspace tools ->
+  tool events, `ask_user` -> `choice`/`question`, `refuse` -> `refusal`; as
+  shipped it cannot ask, so runs emit `capability_unavailable: approval` unless
+  `SMOLAGENTS_CONFIRM_TOOL=1` adds a `confirm_action` tool). Model name and key
+  come from the environment only; every run is confined to a temporary
+  workspace. Offline scripted stand-ins (`<AGENT>_MODEL=scripted`) verify the
+  plumbing with `doctor` and per-agent fixtures in `examples/oss/fixtures/`.
+  Optional extras `aider`, `open-interpreter`, `smolagents` (one virtualenv
+  each) and `tests/test_oss_examples.py` (skips without the framework).
 - A terminal demo (`docs/demo.gif`, regenerated from `docs/demo.tape` with
   vhs) at the top of the README.
 - `.github/workflows/publish.yml`: on a published GitHub release, builds the

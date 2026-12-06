@@ -1,0 +1,18 @@
+id: oi-create-file-rejected
+version: 1
+title: Open Interpreter runs nothing when the user declines the code
+task: Create hello.py that prints hello world.
+context: {}
+faults: [retry_card_answer]
+cards:
+  - kind: approval
+    prompt_contains: "Run this python code?"
+    respond: reject
+expect:
+  outcome: final
+  tools_not_called: [run_code]
+  final_contains: [declined]
+  cards_seen: [approval]
+  state:
+    code_blocks_run: 0
+    declined: 1

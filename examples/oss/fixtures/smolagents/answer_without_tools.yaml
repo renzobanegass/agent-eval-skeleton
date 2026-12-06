@@ -1,0 +1,11 @@
+id: smolagents-answer-without-tools
+version: 1
+title: A question that needs no tool gets a text answer and no card
+task: What is 2+2? Answer with the number only.
+context: {}
+cards: []
+expect:
+  outcome: final
+  max_tool_calls: 0
+  final_contains: ["4"]
+  cards_seen: []
