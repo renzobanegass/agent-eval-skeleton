@@ -392,6 +392,19 @@ report so a human can check the grader. It can add a failure; it can never
 erase a deterministic one, and a judge outage is a failed check, not a pass.
 What leaves the process, and when, is in [SECURITY.md](SECURITY.md).
 
+### Calibrating the judge
+
+A judge's `yes` is an opinion until a human reading the same evidence agrees.
+`agent-eval calibrate prepare out/` turns a report into a blind labelling pack
+(one JSONL item per attempt with a `judge.question`: the question, the redacted
+evidence the judge saw, an empty `label`) and writes the judge's votes to a
+separate `pack.key.json` so the reviewer never sees them first. After labelling
+30–50 items, `agent-eval calibrate report pack.jsonl` prints agreement, Cohen's
+kappa, the confusion matrix, each disagreement with the judge's quoted
+evidence, and agreement per fixture. It never gates: the figures say which
+fixtures' judge to trust, tighten or drop. How to label, how to read kappa and
+what to do below 0.6 are in [docs/calibration.md](docs/calibration.md).
+
 ## CLI
 
 ```
@@ -403,6 +416,8 @@ agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change]
 agent-eval suite freeze [--fixtures DIR] [--out FILE] [--name NAME]
 agent-eval list      [--fixtures DIR]
+agent-eval calibrate prepare REPORT_DIR [--fixtures DIR | --suite FILE] [--out pack.jsonl] [--seed N] [--limit N]
+agent-eval calibrate report PACK [--key FILE] [--json]
 ```
 
 `python -m agent_eval ...` is the same command. Transcripts are redacted
@@ -445,15 +460,15 @@ the baseline, and keep the rest.
   providers. `Agent` is a `typing.Protocol`, the adapter kit is one base class
   and one HTTP server. Copy the parts you need.
 - **Not a judge calibration study.** The LLM judge is shown as a shape
-  (evidence in, closed question out), not as a validated grader.
+  (evidence in, closed question out), not as a validated grader. `calibrate`
+  gives you the blind pack and the kappa to run that study on your own
+  fixtures; nothing shipped here has been calibrated for you.
 
 ## Roadmap (v0.4)
 
 - `cancel`: a fifth operation and the `cancelled` status exercised by a fault.
 - Card expiry: `card_resolved` with `outcome: expired` and a fixture that lets
   a card time out.
-- `calibrate`: run the LLM judge against human-labelled transcripts and report
-  agreement, so the judge can be trusted or not on evidence.
 - Usage: token and cost figures from agents that report them, in the report's
   per-fixture statistics (medians only, to keep it deterministic).
 
