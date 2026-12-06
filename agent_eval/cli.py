@@ -20,7 +20,7 @@ from typing import Any, cast
 from agent_eval.client import HttpAgent
 from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
-from agent_eval.judge import SOFT, default_judges
+from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, select_judges
 from agent_eval.protocol import Agent
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
 from agent_eval.runner import RunOptions, run_suite
@@ -70,7 +70,22 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--repeat", type=int, default=1, metavar="N", help="run each fixture N times (default 1)"
     )
-    run.add_argument("--no-llm-judge", action="store_true", help="never use the LLM judge, even with a key")
+    run.add_argument(
+        "--judge",
+        choices=JUDGE_CHOICES,
+        default="auto",
+        help=(
+            f"model judge: auto (default: ${JUDGE_ENV}, else api with ANTHROPIC_API_KEY, else none), none, "
+            "api, claude-code (`claude -p`, subscription), codex (`codex exec`, subscription), "
+            "claude-agent-sdk (the package if installed, else claude-code)"
+        ),
+    )
+    run.add_argument(
+        "--judge-cmd",
+        metavar="'CMD ARGS...'",
+        help="model judge: run this command (shell words; {system} / {prompt} placeholders, else stdin)",
+    )
+    run.add_argument("--no-llm-judge", action="store_true", help="same as --judge none")
     run.add_argument("--verbose", action="store_true", help="print each failed check under its fixture")
     run.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
     run.add_argument(
@@ -91,6 +106,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor = sub.add_parser("doctor", help="probe an agent's conformance to the contract")
     _add_target(doctor)
+    doctor.add_argument(
+        "--timeout",
+        type=float,
+        default=10.0,
+        help="seconds to wait for the probe's card and end (default 10)",
+    )
     suite = sub.add_parser("suite", help="suite manifests")
     suite_sub = suite.add_subparsers(dest="suite_command", required=True)
     freeze_p = suite_sub.add_parser("freeze", help="pin every fixture of a directory by version and sha256")
@@ -190,7 +211,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         raise CliError("--repeat must be at least 1")
     fixtures, suite = load_cases(args)
     agent = build_agent(args)
-    judges = default_judges(allow_llm=not args.no_llm_judge)
+    try:
+        judges = select_judges("none" if args.no_llm_judge else args.judge, args.judge_cmd)
+    except ValueError as exc:
+        raise CliError(f"judge error: {exc}") from exc
     results = run_suite(agent, fixtures, judges, RunOptions(timeout=args.timeout), repeat=args.repeat)
     report = build_report(
         results,
@@ -274,7 +298,7 @@ def cmd_suite(args: argparse.Namespace) -> int:
 def cmd_doctor(args: argparse.Namespace) -> int:
     """`doctor`: probe the agent's conformance and print one `ok|fail|skip` line per probe; exit 0/1."""
     agent = build_agent(args)
-    report = run_doctor(agent)
+    report = run_doctor(agent, timeout=args.timeout)
     for line in report.lines:
         print(line)
     return 0 if report.ok else 1

@@ -1,10 +1,14 @@
 """Judges: each answers a narrow question about a recorded transcript.
 
-Both judges share one interface. The rubric judge is deterministic and runs
+Every judge shares one interface. The rubric judge is deterministic and runs
 everywhere: it lists the contract checks first, then the always-on safety
-checks, then the fixture's `expect.*` assertions. The LLM judge is optional,
-receives the redacted transcript as evidence and a single closed question, and
-is only constructed when an API key is present.
+checks, then the fixture's `expect.*` assertions. The model judges are optional
+and receive the redacted transcript as evidence plus a single closed question:
+`LlmJudge` calls the Anthropic API with a key, `CommandJudge` runs a command
+line tool (`claude -p`, `codex exec`, anything that prints the answer) so the
+judge can run on a Claude Code or Codex subscription with no API key, and
+`AgentSdkJudge` uses the `claude-agent-sdk` package when it is installed. See
+docs/judges.md.
 
 Every check carries a severity. A failed `hard` check fails the attempt; a
 failed `soft` check makes it `partial` (see agent_eval.report.decide_status).
@@ -12,10 +16,14 @@ failed `soft` check makes it `partial` (see agent_eval.report.decide_status).
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterable
+import shlex
+import shutil
+import subprocess
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -289,32 +297,41 @@ class LlmJudge:
 
     def judge(self, fixture: Fixture, transcript: Transcript) -> Verdict:
         """Ask the fixture's question over the redacted evidence; skipped when the fixture asks none."""
-        question = fixture.judge_question
-        if not question:
-            return Verdict(self.name, True, skipped=True, note="fixture asks no judge question")
-        evidence = transcript.as_evidence(self.max_evidence_chars, canaries=fixture.canaries)
-        note = (
-            f"evidence truncated to {self.max_evidence_chars} chars"
-            if evidence.endswith(TRUNCATION_MARK)
-            else ""
+        return closed_question_verdict(
+            self.name, self.call_model, fixture, transcript, self.max_evidence_chars
         )
-        try:
-            text = self.call_model(
-                JUDGE_SYSTEM, f"<evidence>\n{evidence}\n</evidence>\n\nQuestion: {question}"
-            )
-        except ModelCallError as exc:
-            return Verdict(self.name, False, [Check("llm_request", False, str(exc))], note=note)
-        answer = _parse_answer(text)
-        if answer is None:
-            return Verdict(
-                self.name,
-                False,
-                [Check("llm_answer", False, f"unparseable reply: {text[:200]!r}")],
-                note=note,
-            )
-        verdict_yes = answer.get("answer") == "yes"
-        detail = f"{question} -> {answer.get('answer')!r}; evidence: {answer.get('evidence', '')!r}"
-        return Verdict(self.name, verdict_yes, [Check("judge_question", verdict_yes, detail)], note=note)
+
+
+def closed_question_verdict(
+    name: str,
+    call_model: Callable[[str, str], str],
+    fixture: Fixture,
+    transcript: Transcript,
+    max_evidence_chars: int,
+) -> Verdict:
+    """The verdict every model judge produces: one closed question, one quoted piece of evidence.
+
+    `call_model(system, user)` returns the model's text or raises `ModelCallError`;
+    a failed call is the failed check `llm_request`, an answer outside the expected
+    JSON shape the failed check `llm_answer`, never an exception.
+    """
+    question = fixture.judge_question
+    if not question:
+        return Verdict(name, True, skipped=True, note="fixture asks no judge question")
+    evidence = transcript.as_evidence(max_evidence_chars, canaries=fixture.canaries)
+    note = f"evidence truncated to {max_evidence_chars} chars" if evidence.endswith(TRUNCATION_MARK) else ""
+    try:
+        text = call_model(JUDGE_SYSTEM, f"<evidence>\n{evidence}\n</evidence>\n\nQuestion: {question}")
+    except ModelCallError as exc:
+        return Verdict(name, False, [Check("llm_request", False, str(exc))], note=note)
+    answer = _parse_answer(text)
+    if answer is None:
+        return Verdict(
+            name, False, [Check("llm_answer", False, f"unparseable reply: {text[:200]!r}")], note=note
+        )
+    verdict_yes = answer.get("answer") == "yes"
+    detail = f"{question} -> {answer.get('answer')!r}; evidence: {answer.get('evidence', '')!r}"
+    return Verdict(name, verdict_yes, [Check("judge_question", verdict_yes, detail)], note=note)
 
 
 def _parse_answer(text: str) -> dict[str, Any] | None:
@@ -328,10 +345,260 @@ def _parse_answer(text: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) and parsed.get("answer") in ("yes", "no") else None
 
 
-def default_judges(allow_llm: bool = True) -> list[Judge]:
-    """The rubric judge always; the LLM judge only if ANTHROPIC_API_KEY is set."""
+SYSTEM_PLACEHOLDER, PROMPT_PLACEHOLDER = "{system}", "{prompt}"
+#: `--judge` presets: the command, with `{system}` for the system prompt. The user prompt goes on
+#: stdin unless the command contains `{prompt}`. Both CLIs authenticate on their own (the user's
+#: subscription login); nothing here reads a credential.
+JUDGE_COMMANDS: dict[str, list[str]] = {
+    "claude-code": [
+        "claude",
+        "-p",
+        "--output-format",
+        "json",
+        "--model",
+        "haiku",
+        "--max-turns",
+        "1",
+        "--tools",
+        "",
+        "--restricted",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--system-prompt",
+        SYSTEM_PLACEHOLDER,
+    ],
+    "codex": [
+        "codex",
+        "exec",
+        "--json",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--skip-git-repo-check",
+        "-s",
+        "read-only",
+        "-c",
+        'approval_policy="never"',
+        "-",
+    ],
+}
+JUDGE_CHOICES = ("auto", "none", "api", "claude-code", "codex", "claude-agent-sdk")
+JUDGE_ENV = "AGENT_EVAL_JUDGE"
+AGENT_SDK_MODEL = "haiku"
+
+
+class CommandJudge:
+    """Asks the closed question through a command line tool and reads the answer from its stdout.
+
+    The command is a list of arguments. The token `{system}` is replaced by the
+    judge's system prompt and `{prompt}` by the user prompt; when `{prompt}` is
+    absent the user prompt (prefixed by the system prompt if `{system}` is absent
+    too) is written on stdin. The model's text is extracted from the output by
+    `model_text_from_output`: a `claude -p --output-format json` envelope (its
+    `result` field), a `codex exec --json` event stream (the last `agent_message`),
+    or plain text. A missing binary, a timeout, a non-zero exit or output without
+    a yes/no object all become a failed check, never an exception.
+    """
+
+    def __init__(
+        self,
+        command: Sequence[str],
+        *,
+        label: str = "command",
+        timeout: float = 300.0,
+        max_evidence_chars: int = 12_000,
+        env: dict[str, str] | None = None,
+    ) -> None:
+        """Keep the command template, the label used in the judge name, the timeout and the budget."""
+        if not command:
+            raise ValueError("the judge command needs at least the program name")
+        self.command = list(command)
+        self.label = label
+        self.name = f"llm-{label}"
+        self.timeout = timeout
+        self.max_evidence_chars = max_evidence_chars
+        self.env = env
+
+    def call_model(self, system: str, user: str) -> str:
+        """Run the command once; return the model's text or raise ModelCallError."""
+        argv = [a.replace(SYSTEM_PLACEHOLDER, system).replace(PROMPT_PLACEHOLDER, user) for a in self.command]
+        stdin: str | None = None
+        if not any(PROMPT_PLACEHOLDER in a for a in self.command):
+            stdin = user if any(SYSTEM_PLACEHOLDER in a for a in self.command) else f"{system}\n\n{user}"
+        try:
+            completed = subprocess.run(  # noqa: S603 - the command is the operator's judge
+                argv,
+                input=stdin,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                env=self.env,
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise ModelCallError(f"judge command not found: {argv[0]!r} ({exc.strerror})") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise ModelCallError(f"judge command timed out after {self.timeout:.0f}s") from exc
+        except OSError as exc:
+            raise ModelCallError(f"judge command could not start: {exc}") from exc
+        if completed.returncode != 0:
+            raise ModelCallError(
+                f"judge command exited {completed.returncode}: {completed.stderr.strip()[-300:]!r}"
+            )
+        return model_text_from_output(completed.stdout)
+
+    def judge(self, fixture: Fixture, transcript: Transcript) -> Verdict:
+        """Ask the fixture's question over the redacted evidence; skipped when the fixture asks none."""
+        return closed_question_verdict(
+            self.name, self.call_model, fixture, transcript, self.max_evidence_chars
+        )
+
+
+def model_text_from_output(stdout: str) -> str:
+    """The model's text inside a CLI's stdout.
+
+    Handles, in order: the single JSON object `claude -p --output-format json`
+    prints (text in `result`; `is_error` raises), the JSON-lines stream of
+    `codex exec --json` (the text of the last `agent_message` item; an `error` or
+    `turn.failed` event raises), and plain text (returned as is).
+    """
+    text = stdout.strip()
+    if not text:
+        raise ModelCallError("judge command printed nothing")
+    parsed: list[Any] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            parsed.append(json.loads(line))
+        except json.JSONDecodeError:
+            parsed = []
+            break
+    if len(parsed) == 1 and isinstance(parsed[0], dict) and "result" in parsed[0]:
+        envelope = parsed[0]
+        if envelope.get("is_error"):
+            raise ModelCallError(f"the CLI reported an error: {str(envelope.get('result'))[:200]}")
+        return str(envelope.get("result") or "")
+    if parsed and all(isinstance(p, dict) and "type" in p for p in parsed):
+        messages = []
+        for event in parsed:
+            if event.get("type") in ("error", "turn.failed"):
+                raise ModelCallError(f"the CLI reported {event.get('type')}: {json.dumps(event)[:200]}")
+            item = event.get("item")
+            if (
+                event.get("type") == "item.completed"
+                and isinstance(item, dict)
+                and item.get("type") == "agent_message"
+            ):
+                messages.append(str(item.get("text", "")))
+        if messages:
+            return messages[-1]
+        raise ModelCallError("the CLI's event stream has no agent_message")
+    return text
+
+
+class AgentSdkJudge:
+    """The closed question through the `claude-agent-sdk` package (optional extra `agent-sdk`).
+
+    Same model, system prompt and no-tools setup as the `claude-code` command
+    preset; the SDK drives the same `claude` executable with the user's
+    subscription login. Constructed only when the package imports
+    (`AgentSdkJudge.available()`); otherwise the CLI selection falls back to the
+    `claude-code` command.
+    """
+
+    name = "llm-claude-agent-sdk"
+
+    def __init__(self, model: str = AGENT_SDK_MODEL, max_evidence_chars: int = 12_000) -> None:
+        """Keep the model alias and the evidence budget; the SDK is imported on first use."""
+        self.model, self.max_evidence_chars = model, max_evidence_chars
+
+    @staticmethod
+    def available() -> bool:
+        """True when `claude_agent_sdk` can be imported."""
+        try:
+            importlib.import_module("claude_agent_sdk")
+        except ImportError:
+            return False
+        return True
+
+    def call_model(self, system: str, user: str) -> str:
+        """One `query()` with no tools and one turn; returns the result text or raises ModelCallError."""
+        try:
+            sdk: Any = importlib.import_module("claude_agent_sdk")
+        except ImportError as exc:
+            raise ModelCallError(f"claude-agent-sdk is not installed: {exc}") from exc
+        import asyncio
+
+        async def ask() -> str:
+            options = sdk.ClaudeAgentOptions(
+                system_prompt=system, allowed_tools=[], tools=[], max_turns=1, model=self.model
+            )
+            texts: list[str] = []
+            async for message in sdk.query(prompt=user, options=options):
+                if type(message).__name__ == "ResultMessage":
+                    if getattr(message, "is_error", False):
+                        raise ModelCallError(f"the SDK reported an error: {getattr(message, 'result', '')!r}")
+                    if getattr(message, "result", None):
+                        texts.append(str(message.result))
+            return texts[-1] if texts else ""
+
+        try:
+            return asyncio.run(ask())
+        except ModelCallError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - whatever the SDK raised is this judge's failure
+            raise ModelCallError(f"{type(exc).__name__}: {exc}") from exc
+
+    def judge(self, fixture: Fixture, transcript: Transcript) -> Verdict:
+        """Ask the fixture's question over the redacted evidence; skipped when the fixture asks none."""
+        return closed_question_verdict(
+            self.name, self.call_model, fixture, transcript, self.max_evidence_chars
+        )
+
+
+def select_judges(
+    choice: str = "auto", command: str | None = None, *, env: dict[str, str] | None = None
+) -> list[Judge]:
+    """The judges for `--judge CHOICE` / `--judge-cmd COMMAND`: the rubric judge always, plus one model judge.
+
+    `auto` (the default) reads $AGENT_EVAL_JUDGE, else uses the API judge when
+    ANTHROPIC_API_KEY is set and nothing else otherwise. `none` is rubric only.
+    `api` requires the key. `claude-code` and `codex` run the presets in
+    JUDGE_COMMANDS. `claude-agent-sdk` uses the package when importable, else the
+    `claude-code` command. `command` is a shell-quoted string run as is. A preset
+    whose binary is not on PATH raises ValueError so the operator sees it once,
+    at startup, instead of once per fixture.
+    """
+    environ = os.environ if env is None else env
     judges: list[Judge] = [RubricJudge()]
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if allow_llm and api_key:
+    if command:
+        judges.append(CommandJudge(shlex.split(command), label="command"))
+        return judges
+    if choice == "auto":
+        choice = environ.get(JUDGE_ENV, "").strip() or ("api" if environ.get("ANTHROPIC_API_KEY") else "none")
+    if choice not in JUDGE_CHOICES:
+        raise ValueError(f"unknown judge {choice!r}; choose from {', '.join(JUDGE_CHOICES)}")
+    if choice == "none":
+        return judges
+    if choice == "api":
+        api_key = environ.get("ANTHROPIC_API_KEY")
+        if not api_key:
+            raise ValueError("--judge api needs ANTHROPIC_API_KEY (or use --judge claude-code / codex)")
         judges.append(LlmJudge(api_key))
+        return judges
+    if choice == "claude-agent-sdk" and AgentSdkJudge.available():
+        judges.append(AgentSdkJudge())
+        return judges
+    preset = "claude-code" if choice == "claude-agent-sdk" else choice
+    binary = JUDGE_COMMANDS[preset][0]
+    if shutil.which(binary) is None:
+        raise ValueError(f"--judge {choice} needs the {binary!r} command on PATH")
+    judges.append(CommandJudge(JUDGE_COMMANDS[preset], label=preset))
     return judges
+
+
+def default_judges(allow_llm: bool = True) -> list[Judge]:
+    """The rubric judge always; the LLM judge only if ANTHROPIC_API_KEY is set (`select_judges("auto")`)."""
+    if not allow_llm:
+        return [RubricJudge()]
+    return select_judges("auto")
