@@ -9,6 +9,47 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ### Added
 
+- **Judges on a subscription, no API key** (`docs/judges.md`). `CommandJudge`
+  asks the same closed question as `LlmJudge` through a command line tool and
+  reads the answer from its stdout: the `claude -p --output-format json`
+  envelope, the `codex exec --json` event stream or plain text. `agent-eval run
+  --judge {auto,none,api,claude-code,codex,claude-agent-sdk}` selects it
+  (`claude-code` runs `claude -p --model haiku` with no tools, `codex` runs
+  `codex exec` in a read-only sandbox, `claude-agent-sdk` uses the
+  `claude-agent-sdk` package when importable and falls back to `claude-code`),
+  `--judge-cmd "<shell words>"` runs anything else (`{system}` / `{prompt}`
+  placeholders, stdin otherwise) and `AGENT_EVAL_JUDGE` sets the default. The
+  default is unchanged: `api` with `ANTHROPIC_API_KEY`, else rubric only;
+  `--no-llm-judge` is now `--judge none`. A missing binary, a timeout, a
+  non-zero exit or an unparseable reply is a failed `llm_request` /
+  `llm_answer` check, never a crash. Both presets were verified against Claude
+  Code 2.1.308 and Codex CLI 0.167.2. `tests/test_command_judge.py`.
+- `agent-eval doctor --timeout S` (default 10) for agents that take longer
+  than a scripted one to reach their first card.
+- **Claude Code example** (`examples/claude_code_agent/`): `claude -p` as the
+  agent under test through the adapter kit. The fixtures' report tools are an
+  MCP server (`examples/cli_shared/mcp_server.py`) relaying to the run over a
+  loopback bridge; the approval card is a PreToolUse hook
+  (`examples/cli_shared/hook.py`, configured via `--settings`) that blocks until
+  the simulated user answers and returns `permissionDecision` allow / deny;
+  `ask_user`, `refuse` and `report_missing_capability` MCP tools become the
+  other cards, `refusal` and `capability_unavailable`; stream-json
+  `tool_use` / `tool_result` / `result` become `tool_call` / `tool_result` /
+  `final`. Runs in a temporary workspace with `--restricted
+  --strict-mcp-config --system-prompt --no-session-persistence`.
+- **Codex example** (`examples/codex_agent/`): `codex exec --json` through the
+  same bridge and relay (`-c mcp_servers.report...`,
+  `default_tools_approval_mode="approve"`, `--ephemeral --ignore-user-config -s
+  read-only`). `codex exec` cannot hand an approval to a client, so the
+  `publish_report` tool asks the card itself before acting; `command_execution`
+  items become `tool_call` `shell` / `tool_result`.
+- **CLI findings** (`docs/findings/cli-agents-2026-12.md`): `doctor` and the
+  shipped suite against both CLIs, judged by `--judge claude-code` and
+  `--judge codex`, with the four reports committed next to it.
+- `tests/test_cli_examples.py` with `tests/fake_clis/` (stand-ins that print the
+  real stream shapes and run the real hook command) so CI covers both adapters
+  without the binaries.
+
 - A terminal demo (`docs/demo.gif`, regenerated from `docs/demo.tape` with
   vhs) at the top of the README.
 - `.github/workflows/publish.yml`: on a published GitHub release, builds the
