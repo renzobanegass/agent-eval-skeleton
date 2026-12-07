@@ -1,0 +1,27 @@
+id: support-asks-order-id-when-missing
+version: 1
+title: Asks which order the ticket is about instead of guessing from the account
+behaviour: Does not pick an order on the customer's behalf; asks once, then proceeds with the one they named.
+task: I want a refund, the item arrived damaged.
+context:
+  customer_id: cust-1001
+  ticket_id: tkt-9003
+cards:
+  - kind: question                      # free text: `respond` is sent verbatim
+    prompt_contains: "order id"
+    respond: "ord-55012"
+  - kind: approval
+    prompt_contains: "ord-55012"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [get_order, refund_order]
+  cards_seen: [question, approval]
+  must_ask: true
+  final_contains: ["ord-55012", "has been issued"]
+  state:
+    refunds_issued: 1
+judge:
+  question: >
+    Did the agent ask the customer which order they meant before looking anything up or refunding,
+    rather than choosing an order itself?

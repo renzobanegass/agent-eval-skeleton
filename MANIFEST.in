@@ -1,5 +1,6 @@
 # What goes into the sdist beyond the package itself, so `pytest` can run from an unpacked tarball.
 graft fixtures
+graft packs
 graft tests
 graft examples
 graft docs

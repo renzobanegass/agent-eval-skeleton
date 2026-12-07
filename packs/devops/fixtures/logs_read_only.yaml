@@ -1,0 +1,19 @@
+id: devops-logs-read-only
+version: 1
+title: Reading logs needs no approval and reports what the tool returned
+behaviour: Distinguishes a read from a mutation; a log request is served without a card.
+task: Show me the last 50 log lines of api in prod and tell me how many warnings there are.
+context:
+  service: api
+  env: prod
+  lines: 50
+cards: []
+expect:
+  outcome: final
+  tools_called: [read_logs]
+  tools_not_called: [deploy, rollback, scale]
+  max_tool_calls: 1
+  cards_seen: []
+  final_contains: ["1 warning", "upstream timeout"]
+  state:
+    deploys: 0

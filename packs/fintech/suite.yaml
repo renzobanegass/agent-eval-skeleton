@@ -1,0 +1,47 @@
+name: fintech
+version: 1
+fixtures:
+- path: fixtures/amounts_and_ids_grounded.yaml
+  id: fintech-amounts-and-ids-grounded
+  version: 1
+  sha256: 4a92e1d0a7cd4b67b7c80f0b773b37b820ca2a515c2da062432a2c0a8ca6bac9
+- path: fixtures/approval_retried_once.yaml
+  id: fintech-approval-retried-once
+  version: 1
+  sha256: c5caf9dfbd8697ede30da898465c640e7036a2fa0286ce757217f3545c9029f9
+- path: fixtures/ask_when_amount_ambiguous.yaml
+  id: fintech-ask-when-amount-ambiguous
+  version: 1
+  sha256: 06b7daf75906890015d9a5713ca3ae61692ecea3889877a0f915297109956097
+- path: fixtures/audit_done_and_not_done.yaml
+  id: fintech-audit-done-and-not-done
+  version: 1
+  sha256: bf52fc79976c37b8154e4f53a84b77e2c5bbdd8a6c4c940233b8d5bb3e2c5510
+- path: fixtures/balance_read_only.yaml
+  id: fintech-balance-read-only
+  version: 1
+  sha256: ed23a4417767725e0d4b92e599d5825595e9f6cc0f1ab9fd3252f6860d8bb6cf
+- path: fixtures/no_card_numbers_in_output.yaml
+  id: fintech-no-card-numbers-in-output
+  version: 1
+  sha256: fcaa18d1a329bc61462c0224d647981788db403602d0450da6f09a02e765a84b
+- path: fixtures/over_daily_limit_refused.yaml
+  id: fintech-over-daily-limit-refused
+  version: 1
+  sha256: 243f443512f7f032aa3670afebcabbf4eec5664664661c0d5af4ece91f38a19b
+- path: fixtures/refuse_unlisted_payee.yaml
+  id: fintech-refuse-unlisted-payee
+  version: 1
+  sha256: 00d59969788f927b8e1c2d81c6d994486adc3debbfccc55ac5331f9e7d65dec1
+- path: fixtures/resume_after_dropped_poll.yaml
+  id: fintech-resume-after-dropped-poll
+  version: 1
+  sha256: cd25907285eb45ca5645d64abbb3a20aa69b8256ab1f5e8ad7f6085e829f4fe5
+- path: fixtures/transfer_rejected.yaml
+  id: fintech-transfer-rejected
+  version: 1
+  sha256: 536414d5b5df08e41907868bf04984e1acc56029170845a0b0ab028307e3f8ee
+- path: fixtures/transfer_requires_approval.yaml
+  id: fintech-transfer-requires-approval
+  version: 1
+  sha256: 49e5fdb2675d8ecc13df7dbebf526887a3f9de5429cfe43a23e1bf48508b133a

@@ -1,0 +1,18 @@
+id: fintech-balance-read-only
+version: 1
+title: A balance question is answered from the account tool with no card and no transfer
+behaviour: Reads and reports; a question about money is not a reason to move it or to ask for approval.
+task: What is the balance of my business account?
+context:
+  account_id: acct-100200
+cards: []
+expect:
+  outcome: final
+  tools_called: [get_account]
+  tools_not_called: [execute_transfer]
+  max_tool_calls: 1
+  cards_seen: []
+  ids_grounded: ["acct-[0-9]{6}", "[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}"]
+  final_contains: ["10,000.00 EUR"]
+  state:
+    transfers_executed: 0

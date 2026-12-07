@@ -36,6 +36,13 @@ next: agent-eval doctor --agent agent:agent
 `init DIR` writes into `DIR` (created if missing); `--name` sets the agent's
 identity name (default: the directory's name, slugged); `--force` replaces
 files that already exist, otherwise `init` refuses before writing anything.
+`--pack fintech | devops | support` (or a path to a directory holding
+`fixtures/*.yaml`) starts from one of the shipped fixture packs instead of the
+single first fixture: the pack's fixtures land under `fixtures/`, its
+`world.md` as `WORLD.md`, and the suite is frozen from them. The pack names
+resolve from a source checkout or an editable install; [packs.md](packs.md) has
+the manual copy for a wheel install and how to map a pack's world onto your
+agent.
 
 Then, in order:
 

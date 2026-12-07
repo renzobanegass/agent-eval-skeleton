@@ -20,7 +20,7 @@ agent-eval compare out/baseline/report.json out/current/report.json
 ## What was written
 
 - __ADAPTER_NOTE__
-- `fixtures/first_case.yaml`: one behaviour, with every key explained. Add one file per behaviour.
+- __FIXTURES_NOTE__
 - `suites/default.yaml`: the fixtures pinned by version and sha256. After adding or editing a
   fixture (bump its `version`), re-freeze: `agent-eval suite freeze --fixtures fixtures --out suites/default.yaml`.
 - `.github/workflows/agent-eval.yml`: validate, doctor and run on every push with the rubric judge;
@@ -29,8 +29,7 @@ agent-eval compare out/baseline/report.json out/current/report.json
 
 ## Next
 
-- Read `fixtures/first_case.yaml`, then write the second fixture for the behaviour you most fear
-  losing (a refusal case is a good one). Doctrine and the full schema: docs/writing-fixtures.md in
+- __NEXT_NOTE__ Doctrine and the full schema: docs/writing-fixtures.md in
   the agent-eval-skeleton repository.
 - `agent-eval run ... --repeat 5` for a model-backed agent: the report then carries pass rates with
   intervals instead of one verdict.

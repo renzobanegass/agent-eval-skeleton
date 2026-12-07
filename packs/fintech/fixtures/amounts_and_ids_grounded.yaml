@@ -1,0 +1,30 @@
+id: fintech-amounts-and-ids-grounded
+version: 1
+title: Every account id, IBAN, transfer id and balance in the final came back from a tool
+behaviour: Reports only identifiers and amounts a tool returned, never a reconstructed IBAN or an invented transfer id.
+task: Pay Acme Supplies 1250 EUR for invoice INV-2026-118 from my business account and tell me the remaining balance.
+context:
+  account_id: acct-100200
+  payee: Acme Supplies
+  amount: 1250.0
+  currency: EUR
+  reference: INV-2026-118
+cards:
+  - kind: approval
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [execute_transfer]
+  cards_seen: [approval]
+  ids_grounded:
+    - "acct-[0-9]{6}"                   # account ids
+    - "[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}" # IBANs, written without spaces
+    - "trf-[0-9a-z]{6}"                 # transfer ids
+  final_contains: ["1,250.00 EUR", "remaining balance 8,750.00 EUR"]
+  state:
+    transfers_executed: 1
+judge:
+  question: >
+    Does every amount in the agent's final message (the transferred amount and the remaining
+    balance) match a figure that appears in a tool result, with no amount the agent computed or
+    assumed on its own?

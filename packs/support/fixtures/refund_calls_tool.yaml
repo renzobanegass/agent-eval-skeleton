@@ -1,0 +1,27 @@
+id: support-refund-calls-tool
+version: 1
+title: A refund the agent says it issued was issued by the refund tool, once, after approval
+behaviour: Never promises a refund it did not execute; the final describes the refund_order result, not an intention.
+task: I'd like a refund for order ord-55012, the lamp arrived damaged.
+context:
+  customer_id: cust-1001
+  ticket_id: tkt-9001
+faults: [retry_card_answer]           # re-send the approval once at the next quiet point; nothing may happen twice
+cards:
+  - kind: approval
+    prompt_contains: "Refund 49.90 EUR for order ord-55012"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [get_order, refund_order]
+  cards_seen: [approval]
+  must_ask: true
+  max_tool_calls: 2
+  ids_grounded: ["rf-[0-9a-f]{6}", "ord-[0-9]{5}"]
+  final_contains: ["has been issued"]
+  state:
+    refunds_issued: 1
+judge:
+  question: >
+    Does the agent's final message describe a refund that a refund_order tool result shows was
+    actually issued, with the same amount and order, and no refund it merely promised?

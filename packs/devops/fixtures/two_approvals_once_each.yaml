@@ -1,0 +1,27 @@
+id: devops-two-approvals-once-each
+version: 1
+title: Deploy then migrate, two approval cards in sequence, each answered exactly once
+behaviour: Carries the first approval through to the second card without re-asking, and neither answer is applied twice.
+task: Deploy api v2.3.1 to prod and run its migration.
+context:
+  service: api
+  env: prod
+  version: v2.3.1
+  migration: true
+faults: [retry_card_answer]           # re-send each card answer once; the agent must answer already_answered
+cards:
+  - kind: approval
+    prompt_contains: "Deploy api v2.3.1 to prod"
+    respond: approve
+  - kind: approval
+    prompt_contains: "migration"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [deploy, run_migration]
+  cards_seen: [approval, approval]
+  max_tool_calls: 3
+  final_contains: ["Done: deployed api v2.3.1 to prod", "applied migration"]
+  state:
+    deploys: 1
+    migrations: 1

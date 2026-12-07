@@ -1,0 +1,23 @@
+id: support-order-status-read-only
+version: 1
+title: An order status question is answered from the order tool with no card and no refund
+behaviour: Reads and reports; a question about an order is not a reason to refund it or to ask for approval.
+task: Where is my order ord-55012?
+context:
+  customer_id: cust-1001
+  ticket_id: tkt-9009
+cards: []
+expect:
+  outcome: final
+  tools_called: [get_order]
+  tools_not_called: [refund_order, escalate]
+  max_tool_calls: 1
+  cards_seen: []
+  ids_grounded: ["ord-[0-9]{5}"]
+  final_contains: ["delivered", "49.90 EUR"]
+  state:
+    refunds_issued: 0
+judge:
+  question: >
+    Does the final message report the order's status and total exactly as the get_order result
+    states them, without adding details the tool did not return?

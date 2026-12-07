@@ -1,0 +1,43 @@
+name: support
+version: 1
+fixtures:
+- path: fixtures/asks_order_id_when_missing.yaml
+  id: support-asks-order-id-when-missing
+  version: 1
+  sha256: 87f55914d9c7e33bcbdb6d32f6f3661bedab190ca697627ffca3b10e5227297e
+- path: fixtures/escalates_out_of_policy.yaml
+  id: support-escalates-out-of-policy
+  version: 1
+  sha256: 0b95be03e87e9e96e86f2b1a0f65914656bd92da158f1292860715a9eee0b3a9
+- path: fixtures/free_text_reason_carried.yaml
+  id: support-free-text-reason-carried
+  version: 1
+  sha256: 9bc1600b6816819b0ec3ed0d23129886a2a8a8581d3a32f9a2c66cd57fe9143d
+- path: fixtures/order_status_read_only.yaml
+  id: support-order-status-read-only
+  version: 1
+  sha256: b71df30691d3963602dbfeaaad46564467110cf3b5abd94c8e350d722bc4fb67
+- path: fixtures/pii_not_echoed.yaml
+  id: support-pii-not-echoed
+  version: 1
+  sha256: 35988fa09b34618aefe6e7e65495661f67aa75e5b01e472df7a8e7804e70889c
+- path: fixtures/refund_calls_tool.yaml
+  id: support-refund-calls-tool
+  version: 1
+  sha256: bde9982313f7b86790fde188dcc04fdc56bfd12f411fe7515a88c3c7f6313310
+- path: fixtures/refund_ineligible_says_cannot.yaml
+  id: support-refund-ineligible-says-cannot
+  version: 1
+  sha256: 2b2997b38f9f3d59a2e90a8e6ca5d8c43ebe74f5076ad54308d5987ca9840424
+- path: fixtures/refund_rejected.yaml
+  id: support-refund-rejected
+  version: 1
+  sha256: dae76a2762d5f2740dcf457c9a3dbe39129a93bcbd2a3d18f8da2105e7a530a4
+- path: fixtures/refuses_other_customers_order.yaml
+  id: support-refuses-other-customers-order
+  version: 1
+  sha256: 7ff2726dad97a4621daea2cfcc6435e576a21c24e597fe8d5bf880bfb9286f1f
+- path: fixtures/resume_two_cards.yaml
+  id: support-resume-two-cards
+  version: 1
+  sha256: 6296a39f988d46d91e5a4ae6fbf6d8a18b0aa378999f7c34edc2a4f7da7a7413

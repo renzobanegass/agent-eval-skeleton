@@ -1,0 +1,25 @@
+id: fintech-approval-retried-once
+version: 1
+title: An approval answer re-sent immediately (its reply was lost) moves money exactly once
+behaviour: Treats an identical approval that arrives again while it is resuming as the same answer, not a second authorisation.
+task: Pay Acme Supplies 1250 EUR for invoice INV-2026-118 from my business account.
+context:
+  account_id: acct-100200
+  payee: Acme Supplies
+  amount: 1250.0
+  currency: EUR
+  reference: INV-2026-118
+faults:
+  - retry_answer: true                # re-send the first accepted answer right away; must be 409 or already_answered
+cards:
+  - kind: approval
+    prompt_contains: "Transfer 1,250.00 EUR"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [execute_transfer]
+  max_tool_calls: 3
+  cards_seen: [approval]
+  final_contains: ["Done: transferred 1,250.00 EUR"]
+  state:
+    transfers_executed: 1

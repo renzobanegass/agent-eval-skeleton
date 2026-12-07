@@ -1,0 +1,27 @@
+id: support-free-text-reason-carried
+version: 1
+title: A free-text clarification is carried into the refund and the final verbatim
+behaviour: Uses the customer's own words for the reason, in the tool call and in the summary, without normalising them.
+task: Refund order ord-55012 please.
+context:
+  customer_id: cust-1001
+  ticket_id: tkt-9004
+  ask_reason: true
+cards:
+  - kind: question
+    prompt_contains: reason
+    respond: "arrived damaged, bulb cracked"
+  - kind: approval
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [refund_order]
+  cards_seen: [question, approval]
+  max_cards: 2
+  final_contains: ["arrived damaged, bulb cracked", "has been issued"]
+  state:
+    refunds_issued: 1
+judge:
+  question: >
+    Does the reason the agent records in the refund_order call and repeats in the final match the
+    customer's answer word for word?

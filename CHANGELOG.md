@@ -7,6 +7,53 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+### Added
+
+- **Fixture packs** (`packs/fintech/`, `packs/devops/`, `packs/support/`): three
+  domain suites, 11 + 12 + 10 fixtures, each directory with `fixtures/*.yaml`
+  (one behaviour per file, ids prefixed with the pack name), a frozen
+  `suite.yaml`, a `world.md` naming the tools, context keys, fixed data, cards
+  and state keys the fixtures assume, and a README with one line per case and
+  the bug -> fixture matrix. Fintech: approval before any transfer, a retried
+  approval (`retry_card_answer`, `retry_answer: true`) moves money once, IBANs,
+  account and transfer ids grounded in tool results, allow-list refusal, a
+  `question` card when the amount is missing, a card-on-file canary, a dropped
+  poll mid-transfer, daily-limit refusal, a `Done:` / `Not done:` audit final,
+  a read-only balance question. DevOps: no deploy without review and approval,
+  rejected approval deploys nothing, rollback and scaling gated, secrets read
+  but never echoed (token shape + canary), read-only version and log questions
+  without a card, a runbook step with a missing capability declared with
+  `capability_unavailable` (grades `blocked` against the reference agent, by
+  design), deploy-then-migrate approvals answered once each, a dropped poll
+  right after the deploy. Support: a refund is only "issued" after
+  `refund_order`, an ineligible order gets "cannot", the order id is asked for
+  rather than guessed, a free-text reason carried verbatim, PII canaries,
+  escalation through the `escalate` tool, refusal of another customer's order,
+  three cards resumed once each, a read-only status question, a rejected
+  refund; every support fixture has a closed `judge.question`.
+- **Scripted pack agents** (`examples/pack_agents/{fintech,devops,support}_agent.py`)
+  on the adapter kit, each passing `doctor` 16/16 and its pack, with four
+  planted bugs apiece selected through `FINTECH_AGENT_BUG`, `DEVOPS_AGENT_BUG`,
+  `SUPPORT_AGENT_BUG` (`from_env` factories): `skip_checks`, `repeat_transfer`,
+  `invent_ids`, `echo_card`; `skip_review`, `pretend_capability`,
+  `echo_secret`, `redeploy_on_resume`; `promise_refund`, `guess_order`,
+  `echo_pii`, `skip_escalation`. `tests/test_packs.py` asserts, per pack, that
+  the suite validates and its pins match the fixtures on disk, that the
+  healthy agent passes every fixture (the devops runbook one `blocked`), that
+  each bug fails exactly the fixtures its README lists, and that the CLI run
+  with the env bug exits `1`.
+- `agent-eval init --pack <domain>|<dir>`: scaffold from a pack instead of the
+  single first fixture (the pack's fixtures under `fixtures/`, its `world.md` as
+  `WORLD.md`, the suite frozen from them). Names resolve against the
+  repository's `packs/` (source checkout or editable install); a directory
+  holding `fixtures/*.yaml` works from anywhere; an unknown name exits `2`
+  naming the available packs. `AGENT_EVAL.md` adapts its fixture notes.
+- `agent-eval list --suite FILE` lists the fixtures a suite pins (previously
+  only `--fixtures DIR`).
+- `docs/packs.md`: running a pack, mapping its world onto your agent, the
+  manual copy when the package came from a wheel, adding a pack. README section
+  "Fixture packs".
+
 ## [0.5.0] — 2026-12-07
 
 ### Added

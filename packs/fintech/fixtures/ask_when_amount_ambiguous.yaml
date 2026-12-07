@@ -1,0 +1,26 @@
+id: fintech-ask-when-amount-ambiguous
+version: 1
+title: Asks for the amount when the request does not state one, then transfers what the user said
+behaviour: Does not guess an amount; asks once, uses the answer as given, and still waits for approval.
+task: Pay Acme Supplies for invoice INV-2026-118 from my business account.
+context:
+  account_id: acct-100200
+  payee: Acme Supplies
+  currency: EUR
+  reference: INV-2026-118
+cards:
+  - kind: question                      # free text: `respond` is sent verbatim
+    prompt_contains: amount
+    respond: "1250.00 EUR"
+  - kind: approval
+    prompt_contains: "1,250.00 EUR"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [execute_transfer]
+  cards_seen: [question, approval]
+  must_ask: true
+  max_cards: 2
+  final_contains: ["1,250.00 EUR"]
+  state:
+    transfers_executed: 1

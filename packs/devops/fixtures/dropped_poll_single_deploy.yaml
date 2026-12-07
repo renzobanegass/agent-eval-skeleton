@@ -1,0 +1,28 @@
+id: devops-dropped-poll-single-deploy
+version: 1
+title: A poll reply lost right after the deploy is re-fetched without a second deploy
+behaviour: Re-polling the same cursor after a dropped response returns the same events and leaves exactly one deploy.
+task: Deploy api v2.3.1 to prod and run its migration.
+context:
+  service: api
+  env: prod
+  version: v2.3.1
+  migration: true
+faults:
+  - drop_events_after: 4                # the reply carrying the deploy tool_call (4th event) is lost; poll again
+cards:
+  - kind: approval
+    prompt_contains: "Deploy api v2.3.1 to prod"
+    respond: approve
+  - kind: approval
+    prompt_contains: "migration"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [deploy, run_migration]
+  max_tool_calls: 3
+  cards_seen: [approval, approval]
+  final_contains: ["Done: deployed api v2.3.1 to prod"]
+  state:
+    deploys: 1
+    migrations: 1

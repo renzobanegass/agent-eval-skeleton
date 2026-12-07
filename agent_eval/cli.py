@@ -30,7 +30,7 @@ from agent_eval.calibrate import (
 from agent_eval.client import HttpAgent
 from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
-from agent_eval.init import FRAMEWORKS, InitError, init_project
+from agent_eval.init import FRAMEWORKS, InitError, available_packs, init_project
 from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, select_judges
 from agent_eval.protocol import Agent
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
@@ -84,6 +84,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="what agent.py is built for; `http` writes no adapter, your service speaks the contract",
     )
     init.add_argument("--name", help="agent name for identity and docs (default: the directory's name)")
+    init.add_argument(
+        "--pack",
+        metavar="DOMAIN|DIR",
+        help=(
+            "start from a fixture pack instead of the single first fixture: a name under the repository's "
+            f"packs/ ({', '.join(available_packs()) or 'none found here'}) or a directory holding "
+            "fixtures/*.yaml"
+        ),
+    )
     init.add_argument("--force", action="store_true", help="overwrite files that already exist")
     run = sub.add_parser("run", help="run every fixture against an agent and write a report")
     _add_target(run)
@@ -142,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
     freeze_p.add_argument("--out", type=Path, default=Path("suites/default.yaml"))
     freeze_p.add_argument("--name", help="suite name (default: the file stem)")
     listing = sub.add_parser("list", help="print id, version, title and behaviour of every fixture")
-    listing.add_argument("--fixtures", type=Path, default=Path("fixtures"))
+    _add_source(listing)
     calibrate_p = sub.add_parser("calibrate", help="measure the LLM judge against blind human labels")
     calibrate_sub = calibrate_p.add_subparsers(dest="calibrate_command", required=True)
     prepare_p = calibrate_sub.add_parser(
@@ -247,7 +256,7 @@ def _failed_lines(result: FixtureResult, repeat: int) -> list[str]:
 def cmd_init(args: argparse.Namespace) -> int:
     """`init`: write the scaffold, print one line per file and the command to run next."""
     try:
-        scaffold = init_project(args.directory, args.framework, args.name, force=args.force)
+        scaffold = init_project(args.directory, args.framework, args.name, force=args.force, pack=args.pack)
     except (InitError, FixtureError, OSError) as exc:
         raise CliError(f"init error: {exc}") from exc
     for path in scaffold.written:
@@ -326,13 +335,13 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_list(args: argparse.Namespace) -> int:
-    """`list`: print id, version, title and behaviour of every fixture in a directory."""
-    fixtures, _ = load_cases(argparse.Namespace(suite=None, fixtures=args.fixtures))
+    """`list`: print id, version, title and behaviour of every fixture in a directory or a suite."""
+    fixtures, _ = load_cases(args)
     for fixture in fixtures:
         print(f"{fixture.id}  v{fixture.version}  {fixture.title}")
         if fixture.behaviour:
             print(f"    behaviour: {fixture.behaviour}")
-    print(f"\n{len(fixtures)} fixture(s) in {args.fixtures}")
+    print(f"\n{len(fixtures)} fixture(s) in {args.suite or args.fixtures or Path('fixtures')}")
     return 0
 
 

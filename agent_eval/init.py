@@ -16,9 +16,14 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
+from agent_eval.fixtures import fixture_paths
 from agent_eval.suites import freeze
 
 FRAMEWORKS = ("custom", "http", "pydantic-ai", "langgraph", "openai-agents", "claude-code", "codex")
+#: Fixture packs (`packs/<domain>/fixtures/*.yaml` plus `world.md`) live in the repository next to the
+#: package, not in the wheel: `--pack <domain>` works from a source checkout or an editable install.
+PACKS_ROOT = Path(__file__).resolve().parents[1] / "packs"
+PACK_WORLD = "world.md"
 DEFAULT_URL = "http://127.0.0.1:8765"
 PACKAGE = "agent-eval-skeleton"
 #: The framework extra installed with the package, when the template needs one.
@@ -33,13 +38,16 @@ AGENT_TEMPLATES = {
     "codex": "agent_codex.py.tmpl",
 }
 CLI_FRAMEWORKS = ("claude-code", "codex")
-FIXTURE = Path("fixtures") / "first_case.yaml"
+FIXTURES_DIR = Path("fixtures")
+FIXTURE = FIXTURES_DIR / "first_case.yaml"
 SUITE = Path("suites") / "default.yaml"
 WORKFLOW = Path(".github") / "workflows" / "agent-eval.yml"
 NOTES = Path("AGENT_EVAL.md")
 AGENT = Path("agent.py")
+WORLD = Path("WORLD.md")  # the pack's world.md, when `--pack` is given
 _TOKEN = re.compile(r"__[A-Z_]+__")
 _SLUG = re.compile(r"[^a-z0-9]+")
+_PACK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")  # a name under packs/, never a path
 
 
 class InitError(ValueError):
@@ -56,6 +64,7 @@ class Scaffold:
     written: tuple[Path, ...]
     overwritten: tuple[Path, ...]
     next_command: str
+    pack: Path | None = None  # the pack directory the fixtures were copied from, if any
 
 
 def template(name: str) -> str:
@@ -125,10 +134,66 @@ def _adapter_note(framework: str) -> str:
     )
 
 
-def plan(framework: str, name: str) -> dict[Path, str]:
-    """Every templated file of the scaffold, rendered, keyed by its path relative to the directory."""
+def available_packs() -> list[str]:
+    """The pack names under the repository's `packs/` (empty when installed from a wheel)."""
+    if not PACKS_ROOT.is_dir():
+        return []
+    return sorted(p.name for p in PACKS_ROOT.iterdir() if (p / "fixtures").is_dir())
+
+
+def pack_dir(pack: str) -> Path:
+    """Resolve `--pack`: a directory holding `fixtures/*.yaml`, or a name under `packs/`."""
+    candidate = Path(pack)
+    if (candidate / "fixtures").is_dir():
+        return candidate
+    if _PACK_NAME.fullmatch(pack) and (PACKS_ROOT / pack / "fixtures").is_dir():
+        return PACKS_ROOT / pack
+    known = ", ".join(available_packs())
+    hint = (
+        f"one of {known}"
+        if known
+        else "none is available here (packs ship with the repository, not the wheel)"
+    )
+    raise InitError(
+        f"unknown pack {pack!r}: pass a directory holding fixtures/*.yaml, or a name under packs/ ({hint}); "
+        "docs/packs.md has the manual copy"
+    )
+
+
+def _fixtures_note(pack: Path | None, count: int) -> str:
+    if pack is None:
+        return (
+            "`fixtures/first_case.yaml`: one behaviour, with every key explained. Add one file per behaviour."
+        )
+    return (
+        f"`fixtures/`: the {count} fixtures of the `{pack.name}` pack, one behaviour each; `WORLD.md` "
+        "describes the tools and context they assume. They fail against the scaffold adapter until your "
+        "agent speaks that world (packs/<domain>/README.md in the repository has the reference agent)."
+    )
+
+
+def _next_note(pack: Path | None) -> str:
+    if pack is None:
+        return (
+            "Read `fixtures/first_case.yaml`, then write the second fixture for the behaviour you most fear\n"
+            "  losing (a refusal case is a good one)."
+        )
+    return (
+        "Read `WORLD.md` and map its tools onto your agent's, then run the suite: every fixture names\n"
+        "  the behaviour it measures. Delete the ones that do not apply and re-freeze."
+    )
+
+
+def plan(framework: str, name: str, pack: Path | None = None) -> dict[Path, str]:
+    """Every file of the scaffold, rendered, keyed by its path relative to the directory.
+
+    With `pack`, the pack's fixtures (and its `world.md` as `WORLD.md`) replace the single first fixture.
+    """
     if framework not in FRAMEWORKS:
         raise InitError(f"unknown framework {framework!r}; choose from {', '.join(FRAMEWORKS)}")
+    pack_fixtures = fixture_paths(pack / "fixtures") if pack is not None else []
+    if pack is not None and not pack_fixtures:
+        raise InitError(f"pack {pack} has no fixtures/*.yaml")
     values = {
         "AGENT_NAME": name,
         "FRAMEWORK": framework,
@@ -136,37 +201,55 @@ def plan(framework: str, name: str) -> dict[Path, str]:
         "INSTALL": install_line(framework),
         "INSTALL_NOTE": _install_note(framework),
         "ADAPTER_NOTE": _adapter_note(framework),
+        "FIXTURES_NOTE": _fixtures_note(pack, len(pack_fixtures)),
+        "NEXT_NOTE": _next_note(pack),
     }
     fixture = "first_case_custom.yaml.tmpl" if framework == "custom" else "first_case_model.yaml.tmpl"
     workflow = "workflow_http.yml.tmpl" if framework == "http" else "workflow.yml.tmpl"
-    files = {
-        FIXTURE: render(template(fixture), values),
-        WORKFLOW: render(template(workflow), values),
-        NOTES: render(template("AGENT_EVAL.md.tmpl"), values),
-    }
+    files: dict[Path, str] = {}
     if framework in AGENT_TEMPLATES:
         files[AGENT] = render(template(AGENT_TEMPLATES[framework]), values)
+    if pack is None:
+        files[FIXTURE] = render(template(fixture), values)
+    else:
+        for path in pack_fixtures:
+            files[FIXTURES_DIR / path.name] = path.read_text(encoding="utf-8")
+    files[WORKFLOW] = render(template(workflow), values)
+    files[NOTES] = render(template("AGENT_EVAL.md.tmpl"), values)
+    if pack is not None and (pack / PACK_WORLD).is_file():
+        files[WORLD] = (pack / PACK_WORLD).read_text(encoding="utf-8")
     return files
 
 
 def init_project(
-    directory: Path, framework: str, name: str | None = None, *, force: bool = False
+    directory: Path,
+    framework: str,
+    name: str | None = None,
+    *,
+    force: bool = False,
+    pack: str | None = None,
 ) -> Scaffold:
-    """Write the scaffold into `directory` (created if missing) and freeze the suite; refuse to overwrite."""
+    """Write the scaffold into `directory` (created if missing) and freeze the suite; refuse to overwrite.
+
+    `pack` names a fixture pack (`packs/<domain>` or a directory with `fixtures/*.yaml`) whose fixtures
+    are copied in place of the first fixture and frozen into the suite.
+    """
     name = slug(name or directory.resolve().name)
-    files = plan(framework, name)
+    source = pack_dir(pack) if pack else None
+    files = plan(framework, name, source)
     existing = [p for p in [*files, SUITE] if (directory / p).exists()]
     if existing and not force:
         listed = ", ".join(str(directory / p) for p in existing)
         raise InitError(f"refusing to overwrite {listed}; pass --force to replace them")
-    order = [p for p in (AGENT, FIXTURE, SUITE, WORKFLOW, NOTES) if p in files or p == SUITE]
+    fixtures = sorted(p for p in files if p.parent == FIXTURES_DIR)
+    order = [p for p in (AGENT, *fixtures, SUITE, WORKFLOW, NOTES, WORLD) if p in files or p == SUITE]
     for path in order:
         if path == SUITE:
             continue
         full = directory / path
         full.parent.mkdir(parents=True, exist_ok=True)
         full.write_text(files[path], encoding="utf-8")
-    freeze(directory / FIXTURE.parent, directory / SUITE)
+    freeze(directory / FIXTURES_DIR, directory / SUITE)
     prefix = "" if directory == Path(".") else f"cd {directory} && "
     return Scaffold(
         directory=directory,
@@ -175,4 +258,5 @@ def init_project(
         written=tuple(directory / p for p in order),
         overwritten=tuple(directory / p for p in existing),
         next_command=f"{prefix}agent-eval doctor {target_for(framework)}",
+        pack=source,
     )

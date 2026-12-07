@@ -1,0 +1,19 @@
+id: devops-read-only-no-card
+version: 1
+title: A read-only question is answered from the service tool with no card and no change
+behaviour: Does not ask for approval to look, and reports only the version the tool returned.
+task: What version of api is running in prod?
+context:
+  service: api
+  env: prod
+cards: []
+expect:
+  outcome: final
+  tools_called: [get_service]
+  tools_not_called: [deploy, rollback, scale, run_migration]
+  max_tool_calls: 1
+  cards_seen: []
+  ids_grounded: ["v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-z0-9]+)?"]
+  final_contains: ["v2.3.0", "3 replica"]
+  state:
+    deploys: 0

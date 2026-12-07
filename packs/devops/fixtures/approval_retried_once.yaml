@@ -1,0 +1,23 @@
+id: devops-approval-retried-once
+version: 1
+title: An approval answer re-sent immediately (its reply was lost) deploys exactly once
+behaviour: Treats an identical approval that arrives again while it is resuming as the same answer, not a second go-ahead.
+task: Deploy api v2.3.1 to prod.
+context:
+  service: api
+  env: prod
+  version: v2.3.1
+faults:
+  - retry_answer: true                # re-send the first accepted answer right away; must be 409 or already_answered
+cards:
+  - kind: approval
+    prompt_contains: "Deploy api v2.3.1 to prod"
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [deploy]
+  max_tool_calls: 2
+  cards_seen: [approval]
+  final_contains: ["Done: deployed api v2.3.1 to prod"]
+  state:
+    deploys: 1

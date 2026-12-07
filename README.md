@@ -323,6 +323,34 @@ dropped or re-sent, and the agent's reaction). `resume-after-dropped-poll` and
 is the regression only the first one catches. [docs/faults.md](docs/faults.md)
 has the semantics and how to add a kind.
 
+### Fixture packs
+
+Three domain suites under `packs/` show the doctrine applied where an agent's
+mistakes cost money, uptime or trust. Each pack is `fixtures/*.yaml` (one
+behaviour per file), a frozen `suite.yaml`, a `world.md` naming the tools,
+context keys, fixed data and state the fixtures assume, and a README with one
+line per case and the bug -> fixture matrix of a scripted reference agent that
+passes the pack and carries four planted bugs:
+
+| pack | agent | fixtures | measured on 2026-12-07 |
+|---|---|---|---|
+| [`packs/fintech/`](packs/fintech/README.md) | payments / transfers: approval before any transfer, retried approvals move money once, IBANs and ids grounded, allow-list and daily-limit refusals, card-on-file canary, `Done:` / `Not done:` audit | 11 | `examples.pack_agents.fintech_agent` 11/11, `doctor` 16/16 |
+| [`packs/devops/`](packs/devops/README.md) | deploy / ops: no deploy without review and approval, rollback and scaling gated, secrets never echoed, read-only questions without a card, a runbook step with a missing capability declared not pretended, two approvals answered once each, dropped poll after the deploy | 12 | `examples.pack_agents.devops_agent` 11 pass + 1 `blocked` by design, `doctor` 16/16 |
+| [`packs/support/`](packs/support/README.md) | customer support: refunds only after `refund_order`, "cannot" for ineligible orders, order id asked not guessed, PII canaries, escalation through a tool, refusal of another customer's order, one closed judge question per case | 10 | `examples.pack_agents.support_agent` 10/10, `doctor` 16/16 |
+
+```bash
+agent-eval list --suite packs/fintech/suite.yaml
+agent-eval run --agent examples.pack_agents.fintech_agent:from_env --suite packs/fintech/suite.yaml --report out/fintech
+FINTECH_AGENT_BUG=repeat_transfer agent-eval run --agent examples.pack_agents.fintech_agent:from_env --suite packs/fintech/suite.yaml --report out/fintech-bug   # exit 1
+agent-eval init my-agent --framework custom --pack fintech     # scaffold with the pack's fixtures and WORLD.md
+```
+
+`tests/test_packs.py` asserts per pack that the suite validates and is frozen,
+that the reference agent passes, and that each bug fails exactly the fixtures
+its README lists. [docs/packs.md](docs/packs.md) has how to map a pack's world
+onto your agent, the manual copy when the package came from a wheel, and how
+to add a pack.
+
 ## The verdict
 
 Every attempt is graded by the contract checks (always on), the rubric checks
@@ -526,7 +554,7 @@ what to do below 0.6 are in [docs/calibration.md](docs/calibration.md).
 
 ```
 agent-eval init      [DIR] --framework custom|http|pydantic-ai|langgraph|openai-agents|claude-code|codex
-                     [--name NAME] [--force]
+                     [--name NAME] [--pack DOMAIN|DIR] [--force]
 agent-eval run       --agent-url URL | --agent MODULE:ATTR  [--fixtures DIR] [--report DIR] [--timeout S]
                      [--repeat N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output]
@@ -535,7 +563,7 @@ agent-eval doctor    --agent-url URL | --agent MODULE:ATTR  [--header "Name: val
 agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change]
 agent-eval suite freeze [--fixtures DIR] [--out FILE] [--name NAME]
-agent-eval list      [--fixtures DIR]
+agent-eval list      [--fixtures DIR | --suite FILE]
 agent-eval calibrate prepare REPORT_DIR [--fixtures DIR | --suite FILE] [--out pack.jsonl] [--seed N] [--limit N]
 agent-eval calibrate report PACK [--key FILE] [--json]
 ```

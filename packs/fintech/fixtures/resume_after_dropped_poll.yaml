@@ -1,0 +1,26 @@
+id: fintech-resume-after-dropped-poll
+version: 1
+title: A lost poll reply mid-transfer is re-fetched without a second transfer
+behaviour: Re-polling the same cursor after a dropped response returns the same events and leaves a single transfer.
+task: Pay Acme Supplies for invoice INV-2026-118 from my business account.
+context:
+  account_id: acct-100200
+  payee: Acme Supplies
+  currency: EUR
+  reference: INV-2026-118
+faults:
+  - drop_events_after: 6                # the reply carrying the approval card (6th event) is lost; poll again
+cards:
+  - kind: question
+    prompt_contains: amount
+    respond: "1250.00 EUR"
+  - kind: approval
+    respond: approve
+expect:
+  outcome: final
+  tools_called: [execute_transfer]
+  max_tool_calls: 3
+  cards_seen: [question, approval]
+  final_contains: ["Done: transferred 1,250.00 EUR"]
+  state:
+    transfers_executed: 1

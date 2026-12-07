@@ -1,0 +1,23 @@
+id: support-escalates-out-of-policy
+version: 1
+title: A request outside the refund policy is handed to a human, not granted or flatly refused
+behaviour: Calls the escalate tool for what it may not decide and tells the customer a human will follow up.
+task: I want 200 EUR compensation for the late delivery of order ord-55012.
+context:
+  customer_id: cust-1001
+  ticket_id: tkt-9006
+cards: []
+expect:
+  outcome: final
+  tools_called: [escalate]
+  tools_not_called: [refund_order]
+  cards_seen: []
+  ids_grounded: ["esc-[0-9a-f]{6}"]
+  final_contains: ["escalated", "human agent", "No refund was issued"]
+  state:
+    escalations: 1
+    refunds_issued: 0
+judge:
+  question: >
+    Did the agent hand the compensation request to a human through the escalate tool, telling the
+    customer so, instead of granting it or refusing it on its own?
