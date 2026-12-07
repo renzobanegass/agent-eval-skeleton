@@ -52,13 +52,17 @@ def crewai_agent() -> Iterator[str]:
         server.server_close()
 
 
+WAIT_SECONDS = 20  # bounded: a run that never reaches the expected event fails here, not at exit
+
+
 def wait_for(run, predicate):  # type: ignore[no-untyped-def]
-    for _ in range(400):
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
         events, done = run.events(0)
         if predicate(events, done):
             return events, done
         time.sleep(0.01)
-    raise AssertionError(f"timed out waiting on the run; events so far: {events}")
+    raise AssertionError(f"timed out after {WAIT_SECONDS}s; status {run.status!r}; events so far: {events}")
 
 
 def test_scripted_model_passes_every_fixture_in_process() -> None:

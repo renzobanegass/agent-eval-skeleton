@@ -105,6 +105,26 @@ minor bump may change the contract, and the changelog says exactly where.
   offline). README presents the rubric judge first, as the gate, with the
   model judge as optional and failure-only.
 
+### Fixed
+
+- **CrewAI example on crewai 1.15+** (`examples/crewai_agent`): the `human_input`
+  review card was wired to `CrewAgentExecutor._ask_human_input`, which crewai
+  1.15 replaced with a `HumanInputProvider` (`crewai.core.providers.human_input`,
+  a ContextVar set with `set_provider`); on 1.15.50, the version `pip install
+  ".[dev,crewai]"` resolves to, the review therefore called the real `input()`
+  and the test failed. The example now serves both seams
+  (`CardHumanInputProvider` installed around `kickoff()` by `review_seam()`,
+  the method rebind kept for 1.6 to 1.14) and the test waits a bounded 20 s.
+  Installing `crewai` next to the `openai-agents` extra still resolves to
+  crewai 1.6.1 (a dependency conflict between the two), which is what the
+  benchmark workflow measures.
+- **A pending card no longer holds up interpreter exit** (`InMemoryRun.await_answer`):
+  the wait wakes every `EXIT_POLL_SECONDS` and raises `RuntimeError` in the
+  waiting thread once the main thread has finished, so a framework's own
+  non-daemon thread (a thread pool, an event-loop thread) blocked on a card
+  unwinds instead of keeping the process alive; `tests/test_adapters.py`
+  proves it in a subprocess. `crewai-example.yml` gets `timeout-minutes: 20`.
+
 ### Changed
 
 - `--judge auto` now resolves to `openai` when `OPENAI_API_KEY` is set and
