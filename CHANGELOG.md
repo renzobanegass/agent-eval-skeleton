@@ -9,6 +9,25 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ### Added
 
+- **Measured, enforced test coverage.** `pytest --cov` (`pytest-cov` and
+  `coverage[toml]` in the `dev` extra) measures `agent_eval/` with branches
+  and omits nothing; `[tool.coverage.report] fail_under` sits two points below
+  the measured total and the Python 3.12 job of `ci.yml` enforces it, uploads
+  `htmlcov/` as the `coverage-html` artifact, writes `coverage.json` and prints
+  the total to the job summary (no third-party upload, no token).
+  `docs/coverage.md` records the total, the date, the per-module table and
+  what the least-covered modules leave unexercised; the README states the
+  number and `tests/test_packaging.py` fails when the README, `docs/coverage.md`
+  and `fail_under` drift more than three points apart. The TypeScript kit is
+  measured with `@vitest/coverage-v8` (`npx vitest run packages/adapter-kit
+  --coverage`; thresholds in `vitest.config.ts` two points below measured; the
+  total in the `typescript-kit` job summary). New tests for what was
+  uncovered: every `fail`/`skip` line `doctor` can print (a scripted agent with
+  one contract gap per case), the `claude-agent-sdk` judge through a stand-in
+  module, a judge command that cannot start, blank lines in JSONL output,
+  each malformed suite field, a fixture whose id changed under a pinned suite,
+  and `python -m agent_eval`. `agent_eval/` went from 93.2% to 96.9%:
+  `doctor.py` from 74% to 99%, `judge.py` and `suites.py` to 100%.
 - **A reusable GitHub Action** (`action.yml` at the repository root, so
   `uses: renzobanegass/agent-eval-skeleton@v0.6.0` works from any repository):
   a composite action that installs the harness at the used ref (`pip install

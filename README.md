@@ -5,6 +5,10 @@
 [![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)](pyproject.toml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+Measured test coverage: 96.85% of statements and branches in `agent_eval/`
+(TypeScript kit: 96.01% of statements), enforced in CI with a floor two
+points lower; the per-module table is in [docs/coverage.md](docs/coverage.md).
+
 ![Terminal demo: doctor the reference agent, plant a bug, watch the suite name the failed checks, then pass and gate on the baseline](docs/demo.gif)
 
 *`doctor`, a planted bug, the suite naming what broke, a green run and the baseline gate, in about a minute. Regenerate with [`docs/demo.tape`](docs/demo.tape).*

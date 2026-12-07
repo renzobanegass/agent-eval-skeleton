@@ -8,6 +8,13 @@ dist/
 .mypy_cache/
 .ruff_cache/
 
+# Coverage (`pytest --cov`; the committed numbers live in docs/coverage.md)
+.coverage
+.coverage.*
+htmlcov/
+coverage.json
+coverage.xml
+
 # Environments
 .venv/
 venv/

@@ -22,11 +22,19 @@ Plain `python -m venv .venv && pip install -e ".[dev]"` works too. Python 3.11,
 ```bash
 ruff check .                      # lint; `ruff format .` formats
 mypy --strict agent_eval          # the library is typed strictly; examples/tests are not checked
-pytest -q                         # ~200 tests, about 40 s; -m "not slow" skips the build test
+pytest -q                         # ~400 tests, about 90 s; -m "not slow" skips the build test
+pytest -q --cov                   # the same plus coverage of agent_eval/; fails under pyproject's fail_under
 python -m build && twine check dist/*
 ```
 
-`ci.yml` runs exactly these. `evals.yml` additionally starts the toy agent,
+`ci.yml` runs exactly these (coverage on the Python 3.12 job only; the total
+goes to the job summary and `htmlcov/` is uploaded as an artifact). The
+measured number lives in `docs/coverage.md` and the README; when you raise
+coverage, re-measure (`pytest -q -m "not slow" --cov --cov-report=json`),
+update both and set `fail_under` two points below the new total. The
+TypeScript kit is measured with `npx vitest run packages/adapter-kit
+--coverage` from `adapters/typescript/`; its thresholds are in
+`vitest.config.ts`. `evals.yml` additionally starts the toy agent,
 runs `doctor`, runs the suite, gates it with `compare` against
 `baseline/report.json`, and proves a planted bug fails. Keep both green.
 

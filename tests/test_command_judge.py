@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from agent_eval.judge import (
     LlmJudge,
     ModelCallError,
     RubricJudge,
+    default_judges,
     model_text_from_output,
     select_judges,
 )
@@ -266,3 +268,97 @@ def test_real_claude_code_judge_answers_the_closed_question_once() -> None:
     verdict = judge.judge(fixture("Does the final text mention rpt-2024-Q3?"), transcript())
     assert verdict.checks[0].name == "judge_question", verdict.checks[0].detail
     assert verdict.passed, verdict.checks[0].detail
+
+
+def test_a_command_that_cannot_start_is_a_failed_check(tmp_path: Path) -> None:
+    """A judge command that exists but is not executable raises OSError, not FileNotFoundError."""
+    script = tmp_path / "not-executable"
+    script.write_text("#!/bin/sh\necho hi\n")
+    script.chmod(0o644)
+    verdict = CommandJudge([str(script)]).judge(fixture(), transcript())
+    assert not verdict.passed and "could not start" in verdict.checks[0].detail
+
+
+def test_blank_lines_in_a_jsonl_stream_are_skipped() -> None:
+    assert model_text_from_output(CODEX_STREAM.replace("\n", "\n\n") + "\n\n") == json.dumps(YES)
+
+
+def fake_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    result: str | None,
+    is_error: bool = False,
+    raises: Exception | None = None,
+) -> list[dict]:
+    """Install a stand-in `claude_agent_sdk` module; returns the options every `query()` was built with."""
+    module = types.ModuleType("claude_agent_sdk")
+    options_seen: list[dict] = []
+
+    class ClaudeAgentOptions:
+        def __init__(self, **kwargs: object) -> None:
+            options_seen.append(kwargs)
+
+    class AssistantMessage:
+        pass
+
+    class ResultMessage:
+        def __init__(self) -> None:
+            self.result, self.is_error = result, is_error
+
+    async def query(prompt: str, options: ClaudeAgentOptions):  # noqa: ARG001 - the SDK's signature
+        if raises is not None:
+            raise raises
+        yield AssistantMessage()
+        yield ResultMessage()
+
+    module.ClaudeAgentOptions = ClaudeAgentOptions  # type: ignore[attr-defined]
+    module.query = query  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", module)
+    return options_seen
+
+
+def test_agent_sdk_judge_asks_once_with_no_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = fake_sdk(monkeypatch, result=json.dumps(YES))
+    assert AgentSdkJudge.available()
+    judge = AgentSdkJudge()
+    assert judge.name == "llm-claude-agent-sdk" and judge.model == "haiku"
+    verdict = judge.judge(fixture(), transcript())
+    assert verdict.passed and verdict.checks[0].name == "judge_question", verdict
+    assert "'yes'; evidence: 'Published rpt-2024-Q3'" in verdict.checks[0].detail
+    [options] = seen
+    assert options["max_turns"] == 1 and options["allowed_tools"] == [] and options["tools"] == []
+    assert options["model"] == "haiku" and "evidence" in options["system_prompt"].lower()
+    assert judge.judge(fixture(None), transcript()).skipped
+    assert [type(j) for j in select_judges("claude-agent-sdk", env={})] == [RubricJudge, AgentSdkJudge]
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [
+        ({"result": "Not logged in", "is_error": True}, "the SDK reported an error: 'Not logged in'"),
+        ({"result": None, "raises": RuntimeError("socket closed")}, "RuntimeError: socket closed"),
+        ({"result": None}, "unparseable reply"),
+    ],
+)
+def test_agent_sdk_failures_are_a_failed_check_never_a_crash(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict, expected: str
+) -> None:
+    fake_sdk(monkeypatch, **kwargs)
+    verdict = AgentSdkJudge().judge(fixture(), transcript())
+    assert not verdict.passed and len(verdict.checks) == 1
+    assert expected in verdict.checks[0].detail, verdict.checks[0].detail
+
+
+def test_agent_sdk_judge_without_the_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", None)  # makes `import claude_agent_sdk` fail
+    assert not AgentSdkJudge.available()
+    with pytest.raises(ModelCallError, match="claude-agent-sdk is not installed"):
+        AgentSdkJudge().call_model("s", "u")
+    assert isinstance(select_judges("claude-agent-sdk", env={})[1], CommandJudge)
+
+
+def test_default_judges_is_the_rubric_alone_without_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert [type(j) for j in default_judges(allow_llm=False)] == [RubricJudge]
+    for variable in ("AGENT_EVAL_JUDGE", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(variable, raising=False)
+    assert [type(j) for j in default_judges()] == [RubricJudge]

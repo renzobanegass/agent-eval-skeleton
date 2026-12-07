@@ -220,6 +220,7 @@ def test_llm_judge_sends_redacted_evidence_and_reads_a_closed_answer() -> None:
         (FakeResponse("", raw=ValueError("not json")), "response is not JSON"),
         (FakeResponse("", raw=["list"]), "not a JSON object"),
         (FakeResponse("", raw={"stop_reason": "refusal", "content": []}), "declined"),
+        (FakeResponse("", raw={"stop_reason": "end_turn", "content": "not a list"}), "no content list"),
         (FakeResponse("", status_code=529), "HTTP 529"),
     ],
 )
@@ -326,3 +327,16 @@ def test_parse_answer_accepts_only_yes_or_no_objects() -> None:
     assert _parse_answer('Sure. {"answer": "yes", "evidence": "x"}')["answer"] == "yes"
     assert _parse_answer('{"answer": "maybe"}') is None
     assert _parse_answer("no json here") is None
+
+
+def test_ids_grounded_ignores_matches_that_are_only_trailing_punctuation() -> None:
+    t = transcript({"type": "final", "text": "Done. Nothing to report, really."})
+    verdict = RubricJudge().judge(fixture(Expectation(ids_grounded=(r"[.,]+",))), t)
+    grounded = check(verdict, "ids_grounded")
+    assert grounded.passed
+    assert grounded.detail == "0 id(s) in the agent's text, all returned by a tool first"
+
+
+def test_parse_answer_returns_none_for_braces_around_invalid_json() -> None:
+    assert _parse_answer("{not json}") is None
+    assert _parse_answer('{"answer": "yes"} trailing {')["answer"] == "yes"  # the last brace closes nothing
