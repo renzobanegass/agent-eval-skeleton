@@ -1,0 +1,37 @@
+# Evals for __AGENT_NAME__
+
+Written by `agent-eval init --framework __FRAMEWORK__`. Three commands, in this order:
+
+```bash
+agent-eval doctor __TARGET__
+# 1. Probes the adapter against the contract, one `ok|fail|skip` line per rule. Fix every
+#    `fail` first: a suite against an adapter that fails doctor grades the adapter, not the agent.
+
+agent-eval run __TARGET__ --suite suites/default.yaml --report out/baseline
+# 2. Runs every fixture pinned in the suite and writes out/baseline/report.md (one line per
+#    check) plus one transcript per fixture. Exit 0 means every fixture passed.
+
+agent-eval run __TARGET__ --suite suites/default.yaml --report out/current
+agent-eval compare out/baseline/report.json out/current/report.json
+# 3. After a change: run again and diff. Exit 1 on a regression (a fixture that passed and no
+#    longer does); improvements never fail. Commit the baseline report to gate pull requests.
+```
+
+## What was written
+
+- __ADAPTER_NOTE__
+- `fixtures/first_case.yaml`: one behaviour, with every key explained. Add one file per behaviour.
+- `suites/default.yaml`: the fixtures pinned by version and sha256. After adding or editing a
+  fixture (bump its `version`), re-freeze: `agent-eval suite freeze --fixtures fixtures --out suites/default.yaml`.
+- `.github/workflows/agent-eval.yml`: validate, doctor and run on every push with the rubric judge;
+  uploads the report. Switch `--judge none` to `--judge claude-code` or `--judge codex` locally to
+  add the model judge on your subscription login.
+
+## Next
+
+- Read `fixtures/first_case.yaml`, then write the second fixture for the behaviour you most fear
+  losing (a refusal case is a good one). Doctrine and the full schema: docs/writing-fixtures.md in
+  the agent-eval-skeleton repository.
+- `agent-eval run ... --repeat 5` for a model-backed agent: the report then carries pass rates with
+  intervals instead of one verdict.
+- `agent-eval list --fixtures fixtures` prints id, version, title and behaviour of every case.

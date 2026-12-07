@@ -1,0 +1,80 @@
+"""__AGENT_NAME__ behind the agent-eval contract; `agent-eval doctor --agent agent:agent` probes it.
+
+The adapter kit (`agent_eval.adapters`) does the bookkeeping: contiguous event
+numbers, one pending card at a time, the answer semantics on retries, the status
+enum, `client_request_id` idempotency. You write `Run.run()` as plain sequential
+code and call two methods:
+
+    self.emit(type, **fields)           record what happened (tool_call, tool_result, message, ...)
+    self.ask(kind, prompt, options)     emit a card and BLOCK until the simulated user answers
+
+Out of the box `run()` echoes the task after one approval card, so `doctor` and
+the first fixture are green before you touch anything. The TODO markers are
+where your agent goes; everything else can stay.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_eval.adapters import InMemoryAgent, InMemoryRun
+
+#: Reported with every run; `agent-eval compare` refuses to diff reports from different identities.
+IDENTITY = {"name": "__AGENT_NAME__", "version": "0.1"}
+
+#: Tools that need the user's approval before they run (an `approval` card).
+APPROVAL_TOOLS = ("echo",)
+
+
+def execute_tool(name: str, args: dict[str, Any]) -> tuple[str, Any]:
+    """Run one tool and return `(status, output)`; status is "ok", "unavailable" or "error"."""
+    # TODO: dispatch to your tools. Keep the three statuses: a fixture can assert that an
+    # "unavailable" result was not read as empty data.
+    if name == "echo":
+        return "ok", str(args.get("text", ""))
+    return "error", f"unknown tool {name}"
+
+
+class Run(InMemoryRun):
+    """One run of the agent: created by `InMemoryAgent.start`, executed on its own thread."""
+
+    def __init__(self, task: str, context: dict[str, Any]) -> None:
+        super().__init__(task, context)
+        # What `GET /runs/{id}` returns as `state`; a fixture's `expect.state` matches it key by key.
+        self.public_state = {"tool_calls": 0}
+
+    def call_tool(self, name: str, args: dict[str, Any]) -> tuple[str, Any]:
+        """Record a tool call around its execution, asking first when the tool needs approval."""
+        if name in APPROVAL_TOOLS:
+            prompt = f"Run {name} with {args}?"
+            if self.ask("approval", prompt, ["approve", "reject"]) != "approve":
+                self.emit("message", text=f"{name} was not run: the user rejected it.")
+                return "declined", "the user rejected this action"
+        self.emit("tool_call", name=name, args=args)
+        status, output = execute_tool(name, args)
+        self.emit("tool_result", name=name, status=status, output=output)
+        self.public_state["tool_calls"] += 1
+        return status, output
+
+    def run(self) -> None:
+        """The agent's work: emit events, ask cards, end with exactly one `final` or `refusal`."""
+        # TODO: replace the echo with your agent loop. Call your model, run each tool it asks for
+        # through `self.call_tool`, and emit `refusal` (not a `final` that says no) when the agent
+        # declines. Raising is fine: the kit turns it into an `error` event.
+        status, output = self.call_tool("echo", {"text": self.task})
+        if status == "declined":
+            self.emit("final", text="Nothing sent.")
+        elif status != "ok":
+            self.emit("refusal", text=f"I could not echo the task ({output}).")
+        else:
+            self.emit("final", text=str(output))
+
+
+agent = InMemoryAgent(Run, identity=IDENTITY)  # `--agent agent:agent`
+
+if __name__ == "__main__":  # `python agent.py` serves the same agent over the HTTP contract
+    from agent_eval.adapters import serve_http
+
+    server = serve_http(lambda: agent, host="127.0.0.1", port=8765)
+    print(f"{IDENTITY['name']} listening on {server.url}", flush=True)
+    server.serve_forever()

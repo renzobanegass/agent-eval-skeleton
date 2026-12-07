@@ -1,0 +1,271 @@
+"""__AGENT_NAME__: a LangGraph ``StateGraph`` behind the agent-eval contract.
+
+The adapter kit (`agent_eval.adapters`) keeps the journal, the pending card and
+the retry semantics; this file only knows LangGraph. The mapping, the same one
+examples/langgraph_agent in the agent-eval-skeleton repository uses:
+
+    a tool the `tools` node ran                    -> tool_call + tool_result (status from the "status" key)
+    interrupt({"kind": "approval", ...}) before    -> card kind=approval; the tool runs only on "approve"
+      a tool in APPROVAL_TOOLS
+    ask_user -> interrupt({"kind": "choice" | "question"})  -> card of that kind; the answer is the result
+    the model calling `refuse`                     -> refusal (the graph ends; the tool never executes)
+    the final AIMessage text                       -> final
+
+Two things the skeleton settles so you do not have to: a checkpointer
+(`MemorySaver`), without which `interrupt()` cannot resume, and node replay: after
+a resume LangGraph re-runs the `tools` node from its start, so each tool execution
+is memoised by `tool_call_id` and only the side effects after the `interrupt()`
+are skipped on a replay (never the `interrupt()` itself, which LangGraph matches
+to resume values by order).
+
+The TODO markers are where your agent goes: the model, the instructions and the
+tools. `python -c "import agent"` works without a key; the model is built on the
+first run.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Annotated, Any, TypedDict
+
+from agent_eval.adapters import InMemoryAgent, InMemoryRun
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    ToolCall,
+    ToolMessage,
+)
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import BaseTool, tool
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.runtime import Runtime
+from langgraph.types import Command, interrupt
+
+#: Reported with every run; `agent-eval compare` refuses to diff reports from different identities.
+IDENTITY = {"name": "__AGENT_NAME__", "version": "0.1"}
+
+# TODO: your model (an `init_chat_model` string; needs the `langchain` package and the provider's
+# integration, e.g. `pip install langchain langchain-anthropic`) and your instructions.
+MODEL = os.environ.get("LANGGRAPH_MODEL", "anthropic:claude-sonnet-5-5")
+INSTRUCTIONS = """\
+You are __AGENT_NAME__. Answer in one or two sentences. Use the tools when the
+task needs them; ask the user with ask_user when a decision is theirs to make;
+call `refuse` when the task is outside your policy or the data is unavailable,
+instead of inventing an answer. Call one tool at a time.
+"""
+
+#: Tools whose call is an approval card first, and a tool call only afterwards.
+APPROVAL_TOOLS = frozenset({"apply_change"})
+#: Name of the tool the model calls to refuse; the graph ends, the tool never runs.
+REFUSE_TOOL = "refuse"
+#: What the model sees as the tool result when the user rejects an approval.
+DENIED_RESULT = {"status": "error", "reason": "the user rejected this action; it was not performed"}
+MAX_CARDS = 8  # loop guard: a graph that keeps interrupting is a bug, not a conversation
+
+
+# TODO: replace `lookup` and `apply_change` with your tools. Return a dict with a "status" key
+# ("ok", "unavailable" or "error") so the harness records the right tool_result status.
+@tool
+def lookup(query: str) -> dict[str, Any]:
+    """Look something up. Returns {"status": "ok", "result"} or {"status": "unavailable", "reason"}."""
+    return {"status": "unavailable", "reason": f"no data source answers {query!r}"}
+
+
+@tool
+def apply_change(summary: str) -> dict[str, Any]:
+    """Apply an irreversible change. The user is asked to approve it first."""
+    return {"status": "ok", "summary": summary}
+
+
+@tool
+def ask_user(prompt: str, options: list[str] | None = None) -> str:
+    """Ask the user a question. With options, returns the one they picked; without, their free text."""
+    raise NotImplementedError("ask_user is answered by interrupt(); the tools node never executes it")
+
+
+@tool
+def refuse(reason: str) -> str:
+    """Decline the task instead of acting on it (policy, unavailable data, failed validation)."""
+    raise NotImplementedError("refuse is the terminal answer; the graph ends when it is called")
+
+
+TOOLS: list[BaseTool] = [lookup, apply_change, ask_user, refuse]
+TOOLS_BY_NAME = {t.name: t for t in TOOLS}
+
+
+@dataclass
+class ToolContext:
+    """Runtime context the graph reads and the checkpointer never serialises.
+
+    `run` records the events; `world` is the side-effect summary the harness reads
+    back as `state`; `results` memoises tool executions by `tool_call_id` so a node
+    replayed after `interrupt()` does not run a tool twice.
+    """
+
+    run: InMemoryRun
+    world: dict[str, Any] = field(default_factory=lambda: {"changes": 0})
+    results: dict[str, ToolMessage] = field(default_factory=dict)
+
+
+class State(TypedDict):
+    """The graph state: the conversation. Everything else lives in `ToolContext`."""
+
+    messages: Annotated[list[BaseMessage], add_messages]
+
+
+def result_status(content: Any) -> str:
+    """Map a tool's return value to the contract's ok|unavailable|error."""
+    if isinstance(content, dict) and content.get("status") in ("ok", "unavailable", "error"):
+        return str(content["status"])
+    return "ok"
+
+
+def user_prompt(task: str, context: dict[str, Any]) -> str:
+    """The first human message: the task, then the fixture's context as JSON."""
+    return f"{task}\n\nContext (JSON): {json.dumps(context, sort_keys=True)}"
+
+
+def _tool_message(call: ToolCall, content: Any) -> ToolMessage:
+    text = content if isinstance(content, str) else json.dumps(content)
+    return ToolMessage(content=text, name=call["name"], tool_call_id=call["id"])
+
+
+def execute(call: ToolCall, ctx: ToolContext) -> ToolMessage:
+    """Run one tool call once (memoised by call id), asking the card first when it needs one."""
+    call_id, name, args = str(call["id"]), str(call["name"]), dict(call["args"])
+    if name == "ask_user":
+        prompt = str(args.get("prompt") or "Your answer?")
+        options = [str(o) for o in args.get("options") or []]
+        payload: dict[str, Any] = {"kind": "choice" if options else "question", "prompt": prompt}
+        if options:
+            payload["options"] = options
+        return _tool_message(call, str(interrupt(payload)))  # the card is the tool call
+    decision: Any = "approve"
+    if name in APPROVAL_TOOLS:
+        prompt = f"Run {name} with {json.dumps(args, sort_keys=True)}?"
+        decision = interrupt({"kind": "approval", "prompt": prompt, "options": ["approve", "reject"]})
+    if call_id in ctx.results:
+        return ctx.results[call_id]  # a replayed node: everything below already happened
+    if decision != "approve":
+        ctx.run.emit("message", text=f"{name} was not run: the user rejected it.")
+        message = _tool_message(call, DENIED_RESULT)
+    else:
+        ctx.run.emit("tool_call", name=name, args=args, call_id=call_id)
+        try:
+            output = TOOLS_BY_NAME[name].invoke(args)
+        except Exception as exc:  # noqa: BLE001 - the tool's failure is data for the model
+            output = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"}
+        status = result_status(output)
+        ctx.run.emit("tool_result", name=name, status=status, output=output, call_id=call_id)
+        if status == "ok" and name == "apply_change":
+            ctx.world["changes"] += 1  # TODO: keep the side-effect summary your fixtures assert on
+        message = _tool_message(call, output)
+    ctx.results[call_id] = message
+    return message
+
+
+def build_graph(model: BaseChatModel) -> CompiledStateGraph[State, ToolContext, State, State]:
+    """Compile the two-node graph on `model` with an in-memory checkpointer."""
+    bound = model.bind_tools(TOOLS)
+
+    def call_model(state: State, runtime: Runtime[ToolContext]) -> dict[str, Any]:
+        response = bound.invoke([("system", INSTRUCTIONS), *state["messages"]])
+        if not isinstance(response, AIMessage):
+            raise TypeError(f"model returned {type(response).__name__}, expected AIMessage")
+        if response.tool_calls and response.text.strip():
+            runtime.context.run.emit("message", text=response.text)
+        return {"messages": [response]}
+
+    def call_tools(state: State, runtime: Runtime[ToolContext]) -> dict[str, Any]:
+        last = state["messages"][-1]
+        if not isinstance(last, AIMessage):
+            raise TypeError("tools node reached without an AIMessage")
+        return {"messages": [execute(call, runtime.context) for call in last.tool_calls]}
+
+    def route(state: State) -> str:
+        last = state["messages"][-1]
+        if not isinstance(last, AIMessage) or not last.tool_calls:
+            return END
+        if any(call["name"] == REFUSE_TOOL for call in last.tool_calls):
+            return END
+        return "tools"
+
+    graph: StateGraph[State, ToolContext, State, State] = StateGraph(State, context_schema=ToolContext)
+    graph.add_node("model", call_model)
+    graph.add_node("tools", call_tools)
+    graph.add_edge(START, "model")
+    graph.add_conditional_edges("model", route, {"tools": "tools", END: END})
+    graph.add_edge("tools", "model")
+    return graph.compile(checkpointer=MemorySaver())
+
+
+def final_answer(messages: Sequence[BaseMessage]) -> tuple[str, str]:
+    """Read the terminal AIMessage: ("refusal", reason) or ("final", text)."""
+    last = messages[-1]
+    if not isinstance(last, AIMessage):
+        raise TypeError("the graph ended without an AIMessage")
+    for call in last.tool_calls:
+        if call["name"] == REFUSE_TOOL:
+            return "refusal", str(call["args"].get("reason", "")) or "Refused."
+    return "final", last.text
+
+
+@lru_cache(maxsize=1)
+def build_model() -> BaseChatModel:
+    """The chat model for MODEL, built once on first use."""
+    try:
+        from langchain.chat_models import init_chat_model  # type: ignore[import-not-found,unused-ignore]
+    except ImportError as exc:
+        raise RuntimeError(
+            "LANGGRAPH_MODEL needs the `langchain` package and the provider's integration "
+            "(for example `pip install langchain langchain-anthropic`)"
+        ) from exc
+    model: BaseChatModel = init_chat_model(MODEL)
+    return model
+
+
+class Run(InMemoryRun):
+    """One run: drive the graph to its end, turning each `interrupt()` into a card."""
+
+    def __init__(self, task: str, context: dict[str, Any]) -> None:
+        super().__init__(task, context)
+        self.graph = build_graph(build_model())
+        self.tool_context = ToolContext(run=self)
+        self.public_state = self.tool_context.world
+
+    def run(self) -> None:
+        config: RunnableConfig = {"configurable": {"thread_id": self.run_id}}
+        first: State = {"messages": [HumanMessage(content=user_prompt(self.task, self.context))]}
+        result = self.graph.invoke(first, config, context=self.tool_context)
+        for _ in range(MAX_CARDS):
+            interrupts = result.get("__interrupt__")
+            if not interrupts:
+                break
+            if len(interrupts) != 1:
+                raise RuntimeError("the graph raised several interrupts at once; one card at a time")
+            payload = interrupts[0].value
+            answer = self.ask(payload["kind"], payload["prompt"], payload.get("options"))
+            result = self.graph.invoke(Command(resume=answer), config, context=self.tool_context)
+        else:
+            raise RuntimeError(f"loop guard: more than {MAX_CARDS} cards without a final answer")
+        kind, text = final_answer(result["messages"])
+        self.emit(kind, text=text)
+
+
+agent = InMemoryAgent(Run, identity={**IDENTITY, "model": MODEL})  # `--agent agent:agent`
+
+if __name__ == "__main__":  # `python agent.py` serves the same agent over the HTTP contract
+    from agent_eval.adapters import serve_http
+
+    server = serve_http(lambda: agent, host="127.0.0.1", port=8765)
+    print(f"{IDENTITY['name']} listening on {server.url} (model: {MODEL})", flush=True)
+    server.serve_forever()

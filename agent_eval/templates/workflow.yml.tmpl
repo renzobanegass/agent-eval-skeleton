@@ -1,0 +1,40 @@
+# Written by `agent-eval init --framework __FRAMEWORK__`. Runs the frozen suite against the agent
+# on every push with the deterministic rubric judge only, so no secret is needed.
+#
+# Locally you can add the model judge on your own subscription login, no API key:
+#   agent-eval run __TARGET__ --suite suites/default.yaml --judge claude-code --report out/judged
+# (`--judge codex` does the same through Codex CLI; `--judge api` uses ANTHROPIC_API_KEY.)
+# Keep CI on `--judge none`: a model judge adds an opinion, the rubric is the gate.
+name: agent-eval
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        __INSTALL_NOTE__
+        run: __INSTALL__
+      - name: Validate the suite (fixture schema and pinned hashes)
+        run: agent-eval validate --suite suites/default.yaml
+      - name: Doctor (does the adapter speak the contract?)
+        run: agent-eval doctor __TARGET__
+      - name: Run the suite with the rubric judge
+        run: agent-eval run __TARGET__ --suite suites/default.yaml --judge none --report out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: agent-eval-report
+          path: out/  # report.md, report.json and one transcript per fixture

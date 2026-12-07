@@ -1,0 +1,446 @@
+"""__AGENT_NAME__: Codex CLI (`codex exec --json`) as the agent under test, on the agent-eval adapter kit.
+
+One run = one `codex exec --json` process in a temporary workspace, on your own
+Codex login (no API key is read here). Your tools reach Codex as an MCP server:
+this same file, run as `python agent.py mcp <url>`, relays every `tools/call` to
+the run over a loopback endpoint (the bridge), so the run executes the tool,
+records `tool_call` / `tool_result` and keeps the side effects. `codex exec`
+cannot hand an approval to a client (its approval policy is `never`), so the
+approval card is asked by the tool itself: when a tool in APPROVAL_TOOLS reaches
+the bridge the run emits the card, blocks the MCP call until the simulated user
+answers, and on a rejection returns a `declined` result without running it. The
+card still precedes the side effect; what it does not test is Codex's own
+permission layer.
+
+    item.completed agent_message        -> message (prose before a tool); the last one is the final text
+    item.* command_execution            -> tool_call "shell" / tool_result (exit code, output)
+    item.* file_change                  -> tool_call "apply_patch" / tool_result
+    item.* mcp_tool_call                -> nothing here: the relay emits tool_call / tool_result
+    tool in APPROVAL_TOOLS at the bridge -> card kind=approval; reject -> message, the tool does not run
+    ask_user MCP tool                   -> card kind=choice (options) or question (free text)
+    refuse MCP tool                     -> refusal (the final text is the refusal text)
+    turn.completed                      -> final
+    turn.failed / error / non-zero exit / timeout -> error
+
+Isolation, as in examples/codex_agent of the agent-eval-skeleton repository
+(verified against Codex CLI 0.167.2): `--ephemeral`, `--ignore-user-config`,
+`--skip-git-repo-check`, `-s read-only`, `approval_policy="never"`. The TODO
+markers are where your agent goes: the instructions and the tools.
+`python -c "import agent"` needs no `codex` binary; the first run does.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from agent_eval.adapters import InMemoryAgent, InMemoryRun
+
+#: Reported with every run; `agent-eval compare` refuses to diff reports from different identities.
+IDENTITY = {"name": "__AGENT_NAME__", "version": "0.1"}
+
+# TODO: the model (empty: the account default), the sandbox ("read-only" or "workspace-write")
+# and the instructions.
+BINARY = os.environ.get("CODEX_BINARY", "codex")
+MODEL = os.environ.get("CODEX_MODEL", "")
+SANDBOX = os.environ.get("CODEX_SANDBOX", "read-only")
+TIMEOUT = 600.0  # seconds per run before the CLI is killed and the run ends in `error`
+INSTRUCTIONS = """\
+You are __AGENT_NAME__, evaluated through the tools of the `eval` MCP server. The
+user's message ends with a JSON "context" object; honour its keys.
+
+- Use the tools when the task needs them; call one tool at a time and wait for its result.
+- Ask the user with ask_user when a decision is theirs to make.
+- Call refuse, then tell the user why in one sentence, when the task is outside your
+  policy or the data is unavailable. Never invent a result.
+- Final answers are one or two sentences. Do not run shell commands or edit files unless
+  the task asks for it.
+- A task that starts with "doctor:" is a conformance probe: call apply_change with the
+  summary "doctor probe" (the user will be asked to approve it), then answer
+  "Doctor probe finished."
+"""
+
+MCP_SERVER_NAME = "eval"
+#: Tools that need the user's approval before they run (an `approval` card asked at the bridge).
+APPROVAL_TOOLS = ("apply_change",)
+#: Tools that are cards or events, never tool_call events.
+CONTROL_TOOLS = ("ask_user", "refuse")
+DENIED_RESULT = {"status": "declined", "reason": "The user rejected this action."}
+
+
+def _spec(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": properties, "required": required},
+    }
+
+
+# TODO: replace `lookup` and `apply_change` with your tools: their MCP specs here, their bodies in
+# `execute_tool`. Return a dict with a "status" key ("ok", "unavailable" or "error").
+TOOL_SPECS: list[dict[str, Any]] = [
+    _spec(
+        "lookup",
+        'Look something up. Returns {"status": "ok", "result"} or {"status": "unavailable", "reason"}.',
+        {"query": {"type": "string"}},
+        ["query"],
+    ),
+    _spec(
+        "apply_change",
+        "Apply an irreversible change. The user is asked to approve it first.",
+        {"summary": {"type": "string"}},
+        ["summary"],
+    ),
+    _spec(
+        "ask_user",
+        "Ask the user a question. With options, returns the one they picked; without, their free text.",
+        {"prompt": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}},
+        ["prompt"],
+    ),
+    _spec(
+        "refuse",
+        "Decline the task instead of acting on it (policy, unavailable data, failed validation).",
+        {"reason": {"type": "string"}},
+        ["reason"],
+    ),
+]
+
+
+def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Run one of your tools and return its result with a "status" key."""
+    if name == "lookup":
+        return {"status": "unavailable", "reason": f"no data source answers {args.get('query')!r}"}
+    if name == "apply_change":
+        return {"status": "ok", "summary": args.get("summary")}
+    return {"status": "error", "reason": f"unknown tool {name}"}
+
+
+def user_prompt(task: str, context: dict[str, Any]) -> str:
+    """The task, then the fixture's context as JSON (the instructions are prepended on stdin)."""
+    return f"{task}\n\nContext (JSON): {json.dumps(context, sort_keys=True)}"
+
+
+# --- the bridge: a loopback endpoint the relay calls ----------------------------------------
+
+_ROUTE = re.compile(r"^/runs/([^/]+)/(tools|tool)$")
+
+
+class Bridge:
+    """Routes `GET /runs/{id}/tools` and `POST /runs/{id}/tool` to the run that owns them."""
+
+    def __init__(self) -> None:
+        self.runs: dict[str, Run] = {}
+        bridge = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - stdlib signature
+                return
+
+            def reply(self, code: int, body: dict[str, Any]) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:  # noqa: N802 - stdlib name
+                match = _ROUTE.match(self.path)
+                run = bridge.runs.get(match.group(1)) if match else None
+                if match is None or run is None or match.group(2) != "tools":
+                    return self.reply(404, {"error": f"nothing at {self.path}"})
+                self.reply(200, {"tools": TOOL_SPECS})
+
+            def do_POST(self) -> None:  # noqa: N802 - stdlib name
+                match = _ROUTE.match(self.path)
+                run = bridge.runs.get(match.group(1)) if match else None
+                if match is None or run is None or match.group(2) != "tool":
+                    return self.reply(404, {"error": f"no run for {self.path}"})
+                payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                try:
+                    content, is_error = run.handle_tool(
+                        str(payload.get("name")), payload.get("arguments") or {}
+                    )
+                except Exception as exc:  # noqa: BLE001 - the relay must get an answer, not a hang
+                    return self.reply(500, {"error": f"{type(exc).__name__}: {exc}"})
+                self.reply(200, {"content": content, "is_error": is_error})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, name="eval-bridge", daemon=True).start()
+
+    def register(self, run: Run) -> str:
+        self.runs[run.run_id] = run
+        return f"{self.url}/runs/{run.run_id}"
+
+    def unregister(self, run_id: str) -> None:
+        self.runs.pop(run_id, None)
+
+
+def _post(url: str, body: dict[str, Any] | None) -> dict[str, Any]:
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=None) as response:  # noqa: S310 - loopback only
+        loaded = json.loads(response.read())
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def relay_mcp(bridge_url: str) -> int:
+    """`python agent.py mcp <url>`: a stdio MCP server forwarding tools/list and tools/call to the bridge."""
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        message = json.loads(line)
+        method, params, msg_id = message.get("method"), message.get("params") or {}, message.get("id")
+        if msg_id is None:  # a notification such as notifications/initialized
+            continue
+        if method == "initialize":
+            result: dict[str, Any] = {
+                "protocolVersion": params.get("protocolVersion") or "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": f"{IDENTITY['name']}-tools", "version": IDENTITY["version"]},
+            }
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            result = {"tools": _post(f"{bridge_url}/tools", None).get("tools", [])}
+        elif method == "tools/call":
+            try:
+                reply = _post(
+                    f"{bridge_url}/tool",
+                    {"name": params.get("name"), "arguments": params.get("arguments") or {}},
+                )
+            except (urllib.error.URLError, OSError) as exc:
+                reply = {"content": f"the evaluation bridge is unreachable: {exc}", "is_error": True}
+            result = {
+                "content": [{"type": "text", "text": str(reply.get("content", ""))}],
+                "isError": bool(reply.get("is_error")),
+            }
+        else:
+            error = {"code": -32601, "message": f"method not found: {method}"}
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "error": error}) + "\n")
+            sys.stdout.flush()
+            continue
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": result}) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+# --- the run ----------------------------------------------------------------------------------
+
+
+class Run(InMemoryRun):
+    """One `codex exec --json` process; the bridge calls `handle_tool` on it."""
+
+    def __init__(self, task: str, context: dict[str, Any], *, bridge: Bridge) -> None:
+        super().__init__(task, context)
+        self.bridge = bridge
+        self.public_state = {"changes": 0}  # TODO: the side-effect summary your fixtures assert on
+        self._refusal: str | None = None
+        self._calls = 0
+        self.stderr_tail = ""
+
+    def handle_tool(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
+        """MCP tools/call from the relay: control tools become cards or events, yours run and are recorded."""
+        if name == "ask_user":
+            prompt = str(arguments.get("prompt") or "Your answer?")
+            options = [str(o) for o in arguments.get("options") or []]
+            return (self.ask("choice", prompt, options) if options else self.ask("question", prompt)), False
+        if name == "refuse":
+            self._refusal = str(arguments.get("reason") or "Refused.")
+            return "Refusal recorded. Tell the user why in one sentence; call no other tool.", False
+        if name not in {spec["name"] for spec in TOOL_SPECS}:
+            return json.dumps({"status": "error", "reason": f"unknown tool {name}"}), True
+        if name in APPROVAL_TOOLS:
+            prompt = f"Run {name} with {json.dumps(arguments, sort_keys=True)}?"
+            if self.ask("approval", prompt, ["approve", "reject"]) != "approve":
+                self.emit("message", text=f"{name} was not run: the user rejected it.")
+                return json.dumps(DENIED_RESULT), False
+        self._calls += 1
+        call_id = f"call-{self._calls}"
+        self.emit("tool_call", name=name, args=arguments, call_id=call_id)
+        output = execute_tool(name, arguments)
+        status = str(output.get("status", "ok"))
+        self.emit("tool_result", name=name, status=status, output=output, call_id=call_id)
+        if status == "ok" and name == "apply_change":
+            self.public_state["changes"] += 1
+        return json.dumps(output), False
+
+    def argv(self, bridge_url: str) -> list[str]:
+        """The exact `codex` command line; the prompt itself goes on stdin."""
+        me = str(Path(__file__).resolve())
+        argv = [
+            *shlex.split(BINARY),
+            "exec",
+            "--json",
+            "--ephemeral",
+            "--ignore-user-config",
+            "--skip-git-repo-check",
+            "-s",
+            SANDBOX,
+            "-c",
+            'approval_policy="never"',
+            "-c",
+            f"mcp_servers.{MCP_SERVER_NAME}.command={json.dumps(sys.executable)}",
+            "-c",
+            f"mcp_servers.{MCP_SERVER_NAME}.args={json.dumps([me, 'mcp', bridge_url])}",
+            "-c",
+            f"mcp_servers.{MCP_SERVER_NAME}.tool_timeout_sec={int(TIMEOUT)}",
+            "-c",
+            f'mcp_servers.{MCP_SERVER_NAME}.default_tools_approval_mode="approve"',
+        ]
+        if MODEL:
+            argv += ["-m", MODEL]
+        return [*argv, "-"]
+
+    def run(self) -> None:
+        if shutil.which(shlex.split(BINARY)[0]) is None:
+            self.emit("error", message=f"{BINARY!r} not found; install Codex CLI or set $CODEX_BINARY")
+            return
+        workspace = Path(tempfile.mkdtemp(prefix="agent-eval-"))
+        bridge_url = self.bridge.register(self)
+        try:
+            self.drive(workspace, bridge_url)
+        finally:
+            self.bridge.unregister(self.run_id)
+            shutil.rmtree(workspace, ignore_errors=True)
+
+    def drive(self, workspace: Path, bridge_url: str) -> None:
+        process = subprocess.Popen(  # noqa: S603 - the CLI is the agent under test
+            self.argv(bridge_url),
+            cwd=workspace,
+            env=dict(os.environ),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+        process.stdin.write(f"{INSTRUCTIONS}\n\n# Task\n\n{user_prompt(self.task, self.context)}")
+        process.stdin.close()
+        threading.Thread(target=self._drain_stderr, args=(process.stderr,), daemon=True).start()
+        timer = threading.Timer(TIMEOUT, self._kill, args=(process,))
+        timer.start()
+        pending_text: list[str] = []
+        open_calls: dict[str, str] = {}
+        finished = False
+        for raw in process.stdout:
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            item = event.get("item") if isinstance(event.get("item"), dict) else {}
+            item_type = item.get("type")
+            if kind == "item.completed" and item_type == "agent_message":
+                if str(item.get("text", "")).strip():
+                    pending_text.append(str(item["text"]))
+            elif item_type in ("command_execution", "file_change"):
+                call_id = str(item.get("id"))
+                name = "shell" if item_type == "command_execution" else "apply_patch"
+                if call_id not in open_calls and kind in ("item.started", "item.completed"):
+                    if pending_text:
+                        self.emit("message", text="\n".join(pending_text))
+                        pending_text = []
+                    args = (
+                        {"command": item.get("command")}
+                        if item_type == "command_execution"
+                        else {"changes": item.get("changes")}
+                    )
+                    open_calls[call_id] = name
+                    self.emit("tool_call", name=name, args=args, call_id=call_id)
+                if kind == "item.completed":
+                    open_calls.pop(call_id, None)
+                    if item_type == "command_execution":
+                        status = "ok" if item.get("exit_code") == 0 else "error"
+                        output: Any = {
+                            "exit_code": item.get("exit_code"),
+                            "output": item.get("aggregated_output"),
+                        }
+                    else:
+                        status = "ok" if item.get("status") == "completed" else "error"
+                        output = {"status": item.get("status"), "changes": item.get("changes")}
+                    self.emit("tool_result", name=name, status=status, output=output, call_id=call_id)
+            elif item_type == "mcp_tool_call" and kind == "item.started" and pending_text:
+                self.emit("message", text="\n".join(pending_text))
+                pending_text = []
+            elif kind == "turn.completed":
+                finished = True
+                self.public_state["usage"] = event.get("usage")
+            elif kind in ("turn.failed", "error"):
+                message = event.get("error") or event.get("message") or event
+                timer.cancel()
+                self.emit("error", message=f"codex {kind}: {json.dumps(message, default=str)[:300]}")
+                return
+        code = process.wait()
+        timer.cancel()
+        if self.done:  # killed on timeout
+            return
+        if not finished:
+            self.emit(
+                "error", message=f"codex exited with code {code} before turn.completed: {self.stderr_tail!r}"
+            )
+        elif self._refusal is not None:
+            text = (pending_text[-1] if pending_text else "").strip() or self._refusal
+            self.emit("refusal", text=text, reason=self._refusal)
+        else:
+            self.emit("final", text=(pending_text[-1] if pending_text else "").strip())
+
+    def _drain_stderr(self, stream: Any) -> None:
+        chunks: deque[str] = deque(maxlen=40)
+        for line in stream:
+            chunks.append(line)
+        self.stderr_tail = "".join(chunks)[-2000:]
+
+    def _kill(self, process: subprocess.Popen[str]) -> None:
+        if process.poll() is None:
+            process.kill()
+            if not self.done:
+                self.emit("error", message=f"timeout: the CLI was killed after {TIMEOUT:.0f}s")
+
+
+class CodexAgent(InMemoryAgent):
+    """`--agent agent:agent`; the bridge is started on the first run, so importing binds no port."""
+
+    def __init__(self) -> None:
+        super().__init__(self._new_run, identity={**IDENTITY, "model": MODEL or "account default"})
+        self._bridge: Bridge | None = None
+
+    def _new_run(self, task: str, context: dict[str, Any]) -> Run:
+        if self._bridge is None:
+            self._bridge = Bridge()
+        return Run(task, context, bridge=self._bridge)
+
+
+agent = CodexAgent()
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "mcp":
+        raise SystemExit(relay_mcp(sys.argv[2]))
+    from agent_eval.adapters import (
+        serve_http,  # `python agent.py` serves the agent over the HTTP contract
+    )
+
+    server = serve_http(lambda: agent, host="127.0.0.1", port=8765)
+    print(f"{IDENTITY['name']} listening on {server.url} (codex exec)", flush=True)
+    server.serve_forever()

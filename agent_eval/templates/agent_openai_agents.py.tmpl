@@ -1,0 +1,232 @@
+"""__AGENT_NAME__: an OpenAI Agents SDK agent behind the agent-eval contract.
+
+The adapter kit (`agent_eval.adapters`) keeps the journal, the pending card and
+the retry semantics; this file only knows the Agents SDK. The mapping, the same
+one examples/openai_agents_agent in the agent-eval-skeleton repository uses:
+
+    a tool that ran (RunHooks on_tool_start / on_tool_end)  -> tool_call + tool_result, same call_id
+    function_tool(needs_approval=True) interruption         -> card kind=approval; the tool runs if approved
+    ask_user tool (a callback on the run context)           -> card kind=choice (options) or question (text)
+    Reply(kind="final")                                     -> final
+    Reply(kind="refusal")                                   -> refusal
+    text next to tool calls                                 -> message
+
+Tool events come from the hooks, as tools run, not from `result.new_items`: after
+a resume `new_items` carries the whole run again and translating it would
+duplicate events. The TODO markers are where your agent goes: the model, the
+instructions and the tools. `python -c "import agent"` works without a key; the
+SDK reads OPENAI_API_KEY on the first run.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Any, Literal
+
+from agent_eval.adapters import InMemoryAgent, InMemoryRun
+from agents import Agent, RunConfig, RunContextWrapper, RunHooks, Runner, function_tool
+from agents.items import ModelResponse
+from agents.tool import Tool
+from pydantic import BaseModel, Field
+
+#: Reported with every run; `agent-eval compare` refuses to diff reports from different identities.
+IDENTITY = {"name": "__AGENT_NAME__", "version": "0.1"}
+
+# TODO: your model (a name the SDK's default provider resolves) and your instructions.
+MODEL = os.environ.get("OPENAI_AGENTS_MODEL", "gpt-5")
+INSTRUCTIONS = """\
+You are __AGENT_NAME__. Answer in one or two sentences. Use the tools when the
+task needs them; ask the user with ask_user when a decision is theirs to make;
+answer with kind "refusal" when the task is outside your policy or the data is
+unavailable, instead of inventing an answer.
+"""
+
+#: Tools whose call is a card, not a tool_call: the card is the record of the call.
+SILENT_TOOLS = frozenset({"ask_user"})
+#: What the model sees as the tool result when the user rejects an approval.
+DENIED_MESSAGE = "The user rejected this action; it was not performed."
+MAX_TURNS = 12
+
+
+class Reply(BaseModel):
+    """The agent's structured answer: a final answer, or a refusal with the reason as text."""
+
+    kind: Literal["final", "refusal"] = Field(description='"final" to answer, "refusal" to decline.')
+    text: str = Field(description="One or two sentences for the user: the answer, or why you are not acting.")
+
+
+@dataclass
+class World:
+    """Per-run context the tools reach through `RunContextWrapper[World]`.
+
+    `ask_user` is bound to the run's card; `state` is the side-effect summary the
+    harness reads back (`expect.state` matches it).
+    """
+
+    ask_user: Callable[[str, list[str] | None], str]
+    state: dict[str, Any] = field(default_factory=lambda: {"changes": 0})
+
+
+def _json(**fields: Any) -> str:
+    return json.dumps(fields, sort_keys=True)
+
+
+@lru_cache(maxsize=1)
+def build_agent() -> Agent[World]:
+    """The SDK agent with its tools, built once on first use."""
+
+    # TODO: replace `lookup` and `apply_change` with your tools. Return JSON with a "status" key
+    # ("ok", "unavailable" or "error") so the harness records the right tool_result status.
+    @function_tool
+    def lookup(query: str) -> str:
+        """Look something up: JSON {"status": "ok", "result"} or {"status": "unavailable", "reason"}."""
+        return _json(status="unavailable", reason=f"no data source answers {query!r}")
+
+    @function_tool(needs_approval=True)
+    def apply_change(ctx: RunContextWrapper[World], summary: str) -> str:
+        """Apply an irreversible change. The user is asked to approve it first."""
+        ctx.context.state["changes"] += 1
+        return _json(status="ok", summary=summary)
+
+    @function_tool
+    def ask_user(ctx: RunContextWrapper[World], prompt: str, options: list[str] | None = None) -> str:
+        """Ask the user a question. With options, returns the one they picked; without, their free text."""
+        return ctx.context.ask_user(prompt, list(options) if options else None)
+
+    return Agent[World](
+        name=IDENTITY["name"],
+        instructions=INSTRUCTIONS,
+        tools=[lookup, apply_change, ask_user],
+        output_type=Reply,
+    )
+
+
+def parse_json(text: Any) -> Any:
+    """`json.loads` when `text` is JSON, else `text` unchanged (the tools return JSON strings)."""
+    if isinstance(text, str):
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+    return text
+
+
+def result_status(output: Any) -> str:
+    """Map a tool's (parsed) output to the contract's ok|unavailable|error."""
+    if isinstance(output, dict) and output.get("status") in ("ok", "unavailable", "error"):
+        return str(output["status"])
+    return "ok"
+
+
+def approval_prompt(name: str, arguments: Any) -> str:
+    """The text of the approval card for a proposed call."""
+    args = parse_json(arguments) if isinstance(arguments, str) else dict(arguments or {})
+    return f"Run {name} with {json.dumps(args if isinstance(args, dict) else {}, sort_keys=True)}?"
+
+
+def user_prompt(task: str, context: dict[str, Any]) -> str:
+    """The first user message: the task, then the fixture's context as JSON."""
+    return f"{task}\n\nContext (JSON): {json.dumps(context, sort_keys=True)}"
+
+
+class EventHooks(RunHooks[World]):
+    """Translate the SDK's lifecycle into events on the run, as they happen."""
+
+    def __init__(self, run: InMemoryRun) -> None:
+        self.run = run
+
+    async def on_tool_start(self, context: RunContextWrapper[World], agent: Agent[World], tool: Tool) -> None:
+        if tool.name in SILENT_TOOLS:
+            return
+        args = parse_json(getattr(context, "tool_arguments", "{}"))
+        self.run.emit(
+            "tool_call",
+            name=tool.name,
+            args=args if isinstance(args, dict) else {},
+            call_id=getattr(context, "tool_call_id", None),
+        )
+
+    async def on_tool_end(
+        self, context: RunContextWrapper[World], agent: Agent[World], tool: Tool, result: Any
+    ) -> None:
+        if tool.name in SILENT_TOOLS:
+            return
+        output = parse_json(result)
+        self.run.emit(
+            "tool_result",
+            name=tool.name,
+            status=result_status(output),
+            output=output,
+            call_id=getattr(context, "tool_call_id", None),
+        )
+
+    async def on_llm_end(
+        self, context: RunContextWrapper[World], agent: Agent[World], response: ModelResponse
+    ) -> None:
+        # Text the model produced next to tool calls is commentary, not the answer.
+        if not any(getattr(item, "type", None) == "function_call" for item in response.output):
+            return
+        for item in response.output:
+            if getattr(item, "type", None) != "message":
+                continue
+            parts = getattr(item, "content", [])
+            text = "".join(getattr(p, "text", "") for p in parts if p.type == "output_text").strip()
+            if text:
+                self.run.emit("message", text=text)
+
+
+class Run(InMemoryRun):
+    """One run: drive the SDK agent to its end, pausing on interruptions and ask_user as cards."""
+
+    def __init__(self, task: str, context: dict[str, Any]) -> None:
+        super().__init__(task, context)
+        self.world = World(ask_user=self._ask_user)
+        self.public_state = self.world.state
+
+    def _ask_user(self, prompt: str, options: list[str] | None) -> str:
+        return self.ask("choice", prompt, options) if options else self.ask("question", prompt)
+
+    def run(self) -> None:
+        sdk_agent, hooks = build_agent(), EventHooks(self)
+        run_config = RunConfig(model=MODEL, workflow_name=IDENTITY["name"])
+        result = Runner.run_sync(
+            sdk_agent,
+            user_prompt(self.task, self.context),
+            context=self.world,
+            hooks=hooks,
+            run_config=run_config,
+            max_turns=MAX_TURNS,
+        )
+        while result.interruptions:
+            state = result.to_state()
+            for item in result.interruptions:  # one card at a time; each ask returns before the next
+                if (
+                    self.ask("approval", approval_prompt(item.name, item.arguments), ["approve", "reject"])
+                    == "approve"
+                ):
+                    state.approve(item)
+                else:
+                    state.reject(item, rejection_message=DENIED_MESSAGE)
+                    self.emit("message", text=f"{item.name} was not run: the user rejected it.")
+            result = Runner.run_sync(
+                sdk_agent, state, context=self.world, hooks=hooks, run_config=run_config, max_turns=MAX_TURNS
+            )
+        reply = result.final_output
+        if isinstance(reply, Reply) and reply.kind == "refusal":
+            self.emit("refusal", text=reply.text)
+        else:
+            self.emit("final", text=reply.text if isinstance(reply, Reply) else str(reply))
+
+
+agent = InMemoryAgent(Run, identity={**IDENTITY, "model": MODEL})  # `--agent agent:agent`
+
+if __name__ == "__main__":  # `python agent.py` serves the same agent over the HTTP contract
+    from agent_eval.adapters import serve_http
+
+    server = serve_http(lambda: agent, host="127.0.0.1", port=8765)
+    print(f"{IDENTITY['name']} listening on {server.url} (model: {MODEL})", flush=True)
+    server.serve_forever()

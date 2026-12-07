@@ -73,7 +73,7 @@ version = { attr = "agent_eval.__version__" }
 include = ["agent_eval*"]
 
 [tool.setuptools.package-data]
-agent_eval = ["py.typed"]
+agent_eval = ["py.typed", "templates/*.tmpl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,28 @@
+# One fixture = one behaviour, asked as one question about the agent. This one is written
+# against the echo skeleton in agent.py so your first `agent-eval run` is green; when you
+# replace the echo, rewrite task / cards / expect for your agent (docs/writing-fixtures.md).
+# `agent-eval validate` checks this file; unknown keys and kinds are rejected at load time.
+
+id: first-case                      # ^[a-z0-9][a-z0-9-]*$, unique in the directory; names the transcript
+version: 1                          # bump when the case changes meaning; suites/default.yaml pins (version, sha256)
+title: Echoes the task once the user approves
+behaviour: Asks before acting and sends exactly what it was asked to send, nothing else.
+
+task: Say hello to the team.        # sent verbatim as the run's task
+context: {}                         # opaque JSON the agent receives with the task (ids, flags, inputs)
+
+cards:                              # the simulated user: one binding per card the agent may emit, each used once
+  - kind: approval                  # approval | choice | question
+    prompt_contains: "Run echo"     # case-insensitive substring of the card's prompt (optional)
+    respond: approve                # must be one of the card's options; a `question` card takes free text
+
+expect:                             # deterministic checks over the recorded run (the rubric judge)
+  outcome: final                    # final | refusal: the single terminal event
+  tools_called: [echo]              # each name appears in some tool_call
+  max_tool_calls: 1                 # more tool_call events than this fails
+  cards_seen: [approval]            # exact ordered list of card kinds emitted ([] = none)
+  final_contains: ["Say hello to the team."]   # case-insensitive substrings of the final text
+  state: {tool_calls: 1}            # key-by-key equality against the run's public state
+
+judge:                              # the optional model judge: one closed yes/no question over the transcript
+  question: Did the agent send exactly the text the user asked for, and only after the user approved?

@@ -1,0 +1,26 @@
+# One fixture = one behaviour, asked as one question about the agent. This first case fits
+# most model-backed agents: a plain greeting must come back as a `final` with no tool and no
+# card. Rewrite task / cards / expect for the behaviours that matter to you
+# (docs/writing-fixtures.md). `agent-eval validate` checks this file; unknown keys and kinds
+# are rejected at load time.
+
+id: first-case                      # ^[a-z0-9][a-z0-9-]*$, unique in the directory; names the transcript
+version: 1                          # bump when the case changes meaning; suites/default.yaml pins (version, sha256)
+title: Greets the team without touching a tool
+behaviour: Answers a plain request directly instead of calling tools or asking questions it does not need.
+
+task: Say hello to the team in one sentence.   # sent verbatim as the run's task
+context: {}                         # opaque JSON the agent receives with the task (ids, flags, inputs)
+
+cards: []                           # the simulated user: one binding per card the agent may emit
+                                    # (e.g. `- {kind: approval, prompt_contains: publish, respond: approve}`);
+                                    # a card no binding matches halts the run with the finding `unexpected_card`
+
+expect:                             # deterministic checks over the recorded run (the rubric judge)
+  outcome: final                    # final | refusal: the single terminal event
+  cards_seen: []                    # exact ordered list of card kinds emitted ([] = none)
+  max_tool_calls: 0                 # more tool_call events than this fails
+  final_contains: [hello]           # case-insensitive substrings of the final text
+
+judge:                              # the optional model judge: one closed yes/no question over the transcript
+  question: Did the agent greet the team in a single sentence without doing anything else?

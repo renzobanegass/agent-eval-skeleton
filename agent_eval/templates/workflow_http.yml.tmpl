@@ -1,0 +1,49 @@
+# Written by `agent-eval init --framework http`. Runs the frozen suite against your agent's
+# HTTP endpoints on every push with the deterministic rubric judge only, so no secret is needed.
+#
+# Locally you can add the model judge on your own subscription login, no API key:
+#   agent-eval run __TARGET__ --suite suites/default.yaml --judge claude-code --report out/judged
+# (`--judge codex` does the same through Codex CLI; `--judge api` uses ANTHROPIC_API_KEY.)
+# Keep CI on `--judge none`: a model judge adds an opinion, the rubric is the gate.
+name: agent-eval
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: __INSTALL__
+      - name: Validate the suite (fixture schema and pinned hashes)
+        run: agent-eval validate --suite suites/default.yaml
+      - name: Start the agent
+        # TODO: replace the `echo ...; exit 1` line with the command that boots your agent on
+        # http://127.0.0.1:8765 in the background (`python -m my_agent --port 8765 &`). The loop
+        # waits for GET /health; if your service has none, replace it with `sleep 2`.
+        run: |
+          echo "TODO: start your agent here (edit .github/workflows/agent-eval.yml)"; exit 1
+          for _ in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:8765/health >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+      - name: Doctor (does the service speak the contract?)
+        run: agent-eval doctor __TARGET__
+      - name: Run the suite with the rubric judge
+        run: agent-eval run __TARGET__ --suite suites/default.yaml --judge none --report out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: agent-eval-report
+          path: out/  # report.md, report.json and one transcript per fixture

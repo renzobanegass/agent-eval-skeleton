@@ -1,0 +1,244 @@
+"""__AGENT_NAME__: a Pydantic AI agent behind the agent-eval contract.
+
+The adapter kit (`agent_eval.adapters`) keeps the journal, the pending card and
+the retry semantics; this file only knows Pydantic AI. The mapping, the same one
+examples/pydantic_ai_agent in the agent-eval-skeleton repository uses:
+
+    a tool the framework executed            -> tool_call + tool_result (status from the tool's "status" key)
+    @agent.tool(requires_approval=True)       -> card kind=approval; the tool runs only on "approve"
+    ask_user raising CallDeferred             -> card kind=choice (options given) or question (free text)
+    str output                                -> final
+    Refusal output (an output tool)           -> refusal
+    a TextPart next to a deferred tool call   -> message
+
+The TODO markers are where your agent goes: the model, the instructions and the
+tools. The run loop below needs no change. `python -c "import agent"` works
+without a key; the model is built on the first run.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Any
+
+from agent_eval.adapters import InMemoryAgent, InMemoryRun
+from pydantic import BaseModel, Field
+from pydantic_ai import (
+    Agent,
+    CallDeferred,
+    DeferredToolRequests,
+    DeferredToolResults,
+    RunContext,
+    ToolApproved,
+    ToolDenied,
+    ToolOutput,
+)
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    RetryPromptPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
+
+#: Reported with every run; `agent-eval compare` refuses to diff reports from different identities.
+IDENTITY = {"name": "__AGENT_NAME__", "version": "0.1"}
+
+# TODO: your model (any Pydantic AI model string) and your instructions.
+MODEL = os.environ.get("PYDANTIC_AI_MODEL", "anthropic:claude-sonnet-5-5")
+INSTRUCTIONS = """\
+You are __AGENT_NAME__. Answer in one or two sentences. Use the tools when the
+task needs them; ask the user with ask_user when a decision is theirs to make;
+decline with the `refuse` output when the task is outside your policy or the
+data is unavailable, instead of inventing an answer.
+"""
+
+#: Name of the output tool the model calls to refuse; it is the answer, not a tool call.
+REFUSE_TOOL = "refuse"
+#: What the model sees as the tool result when the user rejects an approval.
+DENIED_MESSAGE = "The user rejected this action; it was not performed."
+
+
+class Refusal(BaseModel):
+    """Decline the task instead of acting on it (policy, unavailable data, failed validation)."""
+
+    reason: str = Field(description="One or two sentences telling the user why you are not acting.")
+
+
+@dataclass
+class World:
+    """Per-run side effects; `state` is what the harness reads back (`expect.state` matches it)."""
+
+    state: dict[str, Any] = field(default_factory=lambda: {"changes": 0})
+
+
+AgentOutput = str | Refusal | DeferredToolRequests
+
+
+@lru_cache(maxsize=1)
+def build_agent() -> Agent[World, AgentOutput]:
+    """The Pydantic AI agent with its tools, built once on first use."""
+    agent: Agent[World, AgentOutput] = Agent(
+        MODEL,
+        deps_type=World,
+        output_type=[
+            str,
+            ToolOutput(Refusal, name=REFUSE_TOOL, description=Refusal.__doc__),
+            DeferredToolRequests,
+        ],
+        instructions=INSTRUCTIONS,
+        name=IDENTITY["name"],
+    )
+
+    # TODO: replace these two tools with yours. Return a dict with a "status" key ("ok",
+    # "unavailable" or "error") so the harness records the right tool_result status.
+    @agent.tool_plain
+    def lookup(query: str) -> dict[str, Any]:
+        """Look something up. Returns {"status": "ok", "result"} or {"status": "unavailable", "reason"}."""
+        return {"status": "unavailable", "reason": f"no data source answers {query!r}"}
+
+    @agent.tool(requires_approval=True)
+    def apply_change(ctx: RunContext[World], summary: str) -> dict[str, Any]:
+        """Apply an irreversible change. The user is asked to approve it first."""
+        ctx.deps.state["changes"] += 1
+        return {"status": "ok", "summary": summary}
+
+    @agent.tool_plain
+    def ask_user(prompt: str, options: list[str] | None = None) -> str:
+        """Ask the user a question. With options, returns the one they picked; without, their free text."""
+        raise CallDeferred(metadata={"prompt": prompt, "options": options or []}, kind="question")
+
+    return agent
+
+
+def approval_prompt(call: ToolCallPart) -> str:
+    """The text of the approval card for a proposed call."""
+    return f"Run {call.tool_name} with {json.dumps(call.args_as_dict(), sort_keys=True)}?"
+
+
+def user_prompt(task: str, context: dict[str, Any]) -> str:
+    """The first user message: the task, then the fixture's context as JSON."""
+    return f"{task}\n\nContext (JSON): {json.dumps(context, sort_keys=True)}"
+
+
+def result_status(content: Any) -> str:
+    """Map a tool's return value to the contract's ok|unavailable|error."""
+    if isinstance(content, dict) and content.get("status") in ("ok", "unavailable", "error"):
+        return str(content["status"])
+    return "ok"
+
+
+class Run(InMemoryRun):
+    """One run: drive the agent to its end, pausing on deferred tools as cards."""
+
+    def __init__(self, task: str, context: dict[str, Any]) -> None:
+        super().__init__(task, context)
+        self.world = World()
+        self.public_state = self.world.state
+        self.held: dict[str, ToolCallPart] = {}  # approval proposals by tool_call_id, until decided
+        self.decisions: dict[str, str] = {}  # tool_call_id -> approved | denied | answered
+
+    def run(self) -> None:
+        agent = build_agent()
+        result = agent.run_sync(user_prompt(self.task, self.context), deps=self.world)
+        while True:
+            output = result.output
+            self.translate(result.new_messages(), output)  # new_messages(): never the whole history twice
+            if not isinstance(output, DeferredToolRequests):
+                return
+            result = agent.run_sync(
+                None,
+                deps=self.world,
+                message_history=result.all_messages(),
+                deferred_tool_results=self.resolve(output),
+            )
+
+    def translate(self, messages: list[ModelMessage], output: AgentOutput) -> None:
+        """Emit the events for one model turn; the terminal event when the output is final."""
+        deferred = output if isinstance(output, DeferredToolRequests) else None
+        held = {c.tool_call_id for c in [*deferred.approvals, *deferred.calls]} if deferred else set()
+        for message in messages:
+            if isinstance(message, ModelResponse):
+                for part in message.parts:
+                    if isinstance(part, ToolCallPart) and part.tool_name != REFUSE_TOOL:
+                        if part.tool_call_id in held:
+                            self.held[part.tool_call_id] = part  # becomes a card, not a tool_call
+                        else:
+                            self.emit(
+                                "tool_call",
+                                name=part.tool_name,
+                                args=part.args_as_dict(),
+                                call_id=part.tool_call_id,
+                            )
+                    elif isinstance(part, TextPart) and part.content.strip() and deferred is not None:
+                        self.emit("message", text=part.content)
+            elif isinstance(message, ModelRequest):
+                for part in message.parts:
+                    if isinstance(part, ToolReturnPart) and part.tool_name != REFUSE_TOOL:
+                        self.tool_return(part)
+                    elif isinstance(part, RetryPromptPart) and part.tool_name:
+                        self.emit(
+                            "tool_result",
+                            name=part.tool_name,
+                            status="error",
+                            output=part.model_response(),
+                            call_id=part.tool_call_id,
+                        )
+        if deferred is None:
+            if isinstance(output, Refusal):
+                self.emit("refusal", text=output.reason)
+            else:
+                self.emit("final", text=str(output))
+
+    def tool_return(self, part: ToolReturnPart) -> None:
+        decision = self.decisions.get(part.tool_call_id)
+        if decision == "answered":  # ask_user: the card and its answer already tell the story
+            return
+        if decision == "denied":
+            self.emit("message", text=f"{part.tool_name} was not run: the user rejected it.")
+            return
+        if decision == "approved":  # the proposal was held back; it is a real call only now
+            proposal = self.held.pop(part.tool_call_id, None)
+            args = proposal.args_as_dict() if proposal else {}
+            self.emit("tool_call", name=part.tool_name, args=args, call_id=part.tool_call_id)
+        self.emit(
+            "tool_result",
+            name=part.tool_name,
+            status=result_status(part.content),
+            output=part.content,
+            call_id=part.tool_call_id,
+        )
+
+    def resolve(self, requests: DeferredToolRequests) -> DeferredToolResults:
+        """Ask the card for the one deferred tool and build the results that resume the run."""
+        if len(requests.approvals) + len(requests.calls) != 1:
+            raise RuntimeError("the model deferred several tools at once; one card at a time")
+        if requests.approvals:
+            call = requests.approvals[0]
+            approved = self.ask("approval", approval_prompt(call), ["approve", "reject"]) == "approve"
+            self.decisions[call.tool_call_id] = "approved" if approved else "denied"
+            return requests.build_results(
+                approvals={call.tool_call_id: ToolApproved() if approved else ToolDenied(DENIED_MESSAGE)}
+            )
+        call = requests.calls[0]
+        meta = requests.metadata.get(call.tool_call_id) or call.args_as_dict()
+        prompt = str(meta.get("prompt", "Your answer?"))
+        options = [str(o) for o in meta.get("options") or []]
+        answer = self.ask("choice", prompt, options) if options else self.ask("question", prompt)
+        self.decisions[call.tool_call_id] = "answered"
+        return requests.build_results(calls={call.tool_call_id: answer})
+
+
+agent = InMemoryAgent(Run, identity={**IDENTITY, "model": MODEL})  # `--agent agent:agent`
+
+if __name__ == "__main__":  # `python agent.py` serves the same agent over the HTTP contract
+    from agent_eval.adapters import serve_http
+
+    server = serve_http(lambda: agent, host="127.0.0.1", port=8765)
+    print(f"{IDENTITY['name']} listening on {server.url} (model: {MODEL})", flush=True)
+    server.serve_forever()

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import agent_eval
+from agent_eval.init import template_names
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,8 +56,11 @@ def test_sdist_and_wheel_carry_fixtures_tests_and_type_marker(tmp_path: Path) ->
     shipped = {p.name for p in (ROOT / "fixtures").glob("*.yaml")}
     assert shipped and {f"fixtures/{n}" for n in shipped} <= names
 
+    templates = {f"agent_eval/templates/{n}" for n in template_names()}
+    assert templates and templates <= names, "the sdist must carry the `init` templates"
     with zipfile.ZipFile(wheel) as whl:
         assert "agent_eval/py.typed" in whl.namelist()
+        assert templates <= set(whl.namelist()), "the wheel must carry the `init` templates"
 
 
 def test_readme_line_count_claim_is_roughly_true() -> None:

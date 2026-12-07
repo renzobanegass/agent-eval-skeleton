@@ -1,9 +1,8 @@
-"""Command line: `agent-eval run|validate|compare|doctor|suite|list|calibrate`.
+"""Command line: `agent-eval init|run|validate|compare|doctor|suite|list|calibrate`.
 
 Exit codes: 0 ok, 1 a fixture failed or errored (or regressed, for `compare`),
-2 usage, fixture, suite, report or calibration-pack error. Nothing here prints a
-traceback
-unless `--verbose` is on.
+2 usage, fixture, suite, report, calibration-pack or scaffold error. Nothing here
+prints a traceback unless `--verbose` is on.
 """
 
 from __future__ import annotations
@@ -31,6 +30,7 @@ from agent_eval.calibrate import (
 from agent_eval.client import HttpAgent
 from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
+from agent_eval.init import FRAMEWORKS, InitError, init_project
 from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, select_judges
 from agent_eval.protocol import Agent
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
@@ -73,6 +73,18 @@ def build_parser() -> argparse.ArgumentParser:
     """The `agent-eval` argument parser with every subcommand."""
     parser = argparse.ArgumentParser(prog="agent-eval", description="Black-box evals for LLM agents.")
     sub = parser.add_subparsers(dest="command", required=True)
+    init = sub.add_parser(
+        "init", help="scaffold an adapter, a first fixture, a frozen suite, a workflow and the next commands"
+    )
+    init.add_argument("directory", nargs="?", type=Path, default=Path("."), help="where to write (default .)")
+    init.add_argument(
+        "--framework",
+        choices=FRAMEWORKS,
+        required=True,
+        help="what agent.py is built for; `http` writes no adapter, your service speaks the contract",
+    )
+    init.add_argument("--name", help="agent name for identity and docs (default: the directory's name)")
+    init.add_argument("--force", action="store_true", help="overwrite files that already exist")
     run = sub.add_parser("run", help="run every fixture against an agent and write a report")
     _add_target(run)
     _add_source(run)
@@ -230,6 +242,18 @@ def _failed_lines(result: FixtureResult, repeat: int) -> list[str]:
             if verdict.blocked_by:
                 lines.append(f"{prefix}blocked by missing capabilities: {', '.join(verdict.blocked_by)}")
     return lines
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    """`init`: write the scaffold, print one line per file and the command to run next."""
+    try:
+        scaffold = init_project(args.directory, args.framework, args.name, force=args.force)
+    except (InitError, FixtureError, OSError) as exc:
+        raise CliError(f"init error: {exc}") from exc
+    for path in scaffold.written:
+        print(f"{'overwrote' if path in scaffold.overwritten else 'created':9s} {path}")
+    print(f"\nnext: {scaffold.next_command}")
+    return 0
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -464,6 +488,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
 
 COMMANDS = {
+    "init": cmd_init,
     "run": cmd_run,
     "validate": cmd_validate,
     "compare": cmd_compare,
