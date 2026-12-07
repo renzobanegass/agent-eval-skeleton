@@ -9,6 +9,29 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ### Added
 
+- **`agent-eval init [DIR] --framework {custom,http,pydantic-ai,langgraph,openai-agents,claude-code,codex}
+  [--name NAME] [--force]`** (`agent_eval/init.py`, `docs/getting-started.md`):
+  one command from an empty directory to a first report. It writes `agent.py`,
+  a working adapter on the kit for the chosen framework (`custom` echoes the
+  task after one approval card and passes `doctor` 16/16 before any edit; the
+  framework templates carry the run loop and the event mapping with `TODO`
+  markers at the model, the instructions and the tools; the Claude Code and
+  Codex templates are self-contained, with the loopback bridge, the MCP relay
+  and the PreToolUse hook in the same file; `http` writes no adapter and the
+  commands take `--agent-url`), `fixtures/first_case.yaml` (one behaviour, a
+  `judge.question`, every key explained; the `custom` one passes against the
+  echo), `suites/default.yaml` frozen through the same code path as `suite
+  freeze`, `.github/workflows/agent-eval.yml` (`validate`, `doctor`, `run
+  --judge none`, report uploaded; comments on switching to `--judge
+  claude-code` locally) and `AGENT_EVAL.md` with the three commands to run next.
+  Existing files are never overwritten without `--force` and the check runs
+  before anything is written. Templates ship as package data
+  (`agent_eval/templates/*.tmpl`); `tests/test_init.py` scaffolds every
+  framework, runs the `custom` project through `doctor`, `validate` and `run`
+  in a subprocess, import-checks each framework adapter when its extra is
+  installed, and `tests/test_packaging.py` checks the wheel carries the
+  templates. README: "Five minutes to a first report".
+
 - **Open-source agents wrapped for evaluation** (`examples/oss/`, not run against
   a real model yet): adapters on the kit for aider (`InputOutput.confirm_ask` ->
   `approval` cards, `apply_edits` / `run_cmd` -> `edit_file` / `run_shell` tool

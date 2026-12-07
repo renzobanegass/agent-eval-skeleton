@@ -65,6 +65,32 @@ planted regression.
 [docs/design.md](docs/design.md) has the reasoning behind each of these and
 what they cost.
 
+## Five minutes to a first report
+
+Four commands from an empty directory to `report.md`, with nothing to read
+first:
+
+```bash
+pip install agent-eval-skeleton          # or: uv tool install agent-eval-skeleton
+agent-eval init --framework custom       # agent.py, fixtures/, suites/, a workflow, AGENT_EVAL.md
+agent-eval doctor --agent agent:agent    # 16 probes, all ok: the skeleton speaks the contract
+agent-eval run --agent agent:agent --suite suites/default.yaml --report out/baseline
+```
+
+`init` writes a working adapter on the kit (`agent.py` echoes the task after
+one approval card, so `doctor` and the first fixture are green before you touch
+anything), one annotated fixture, the suite frozen from it, a GitHub Actions
+workflow that runs `validate`, `doctor` and `run` with the rubric judge, and
+`AGENT_EVAL.md` with the three commands to run next (`doctor`, `run`,
+`compare`). `--framework pydantic-ai | langgraph | openai-agents | claude-code |
+codex` writes the adapter for that framework instead, the run loop and the
+event mapping done and `TODO` markers where the model, the instructions and the
+tools go; `--framework http` writes no adapter, your service already speaks the
+contract, and the commands take `--agent-url`. Nothing is overwritten without
+`--force`. [docs/getting-started.md](docs/getting-started.md) has the flow per
+framework; until 0.5 is on PyPI, install with
+`pip install "git+https://github.com/renzobanegass/agent-eval-skeleton"`.
+
 ## Quickstart (60 seconds)
 
 ```bash
@@ -470,6 +496,8 @@ what to do below 0.6 are in [docs/calibration.md](docs/calibration.md).
 ## CLI
 
 ```
+agent-eval init      [DIR] --framework custom|http|pydantic-ai|langgraph|openai-agents|claude-code|codex
+                     [--name NAME] [--force]
 agent-eval run       --agent-url URL | --agent MODULE:ATTR  [--fixtures DIR] [--report DIR] [--timeout S]
                      [--repeat N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output]

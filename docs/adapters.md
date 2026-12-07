@@ -7,6 +7,11 @@ part every adapter would otherwise re-implement: the run bookkeeping
 HTTP router (`serve_http`). Your job shrinks to one method: run your agent and
 call `emit` and `ask` at the right moments.
 
+The fastest way to start is `agent-eval init --framework <name>`: it writes an
+adapter on the kit for your framework with `TODO` markers where your code goes,
+a first fixture and a frozen suite ([getting-started.md](getting-started.md)).
+This page explains what that adapter does and why.
+
 Status of the code on this page: the toy agent, the Pydantic AI example, the
 LangGraph example and the OpenAI Agents SDK example in `examples/` are built on
 the kit and are tested in CI. The custom-loop section is an **untested sketch**: it
