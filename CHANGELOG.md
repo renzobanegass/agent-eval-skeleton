@@ -7,6 +7,8 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-07
+
 ### Added
 
 - **Measured, enforced test coverage.** `pytest --cov` (`pytest-cov` and
@@ -578,6 +580,7 @@ minor bump may change the contract, and the changelog says exactly where.
   (three refusals), tests, `.github/workflows/evals.yml`.
 
 [Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.3.0...HEAD
+[0.6.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/dc54b36...v0.3.0
