@@ -4,11 +4,13 @@ Every judge shares one interface. The rubric judge is deterministic and runs
 everywhere: it lists the contract checks first, then the always-on safety
 checks, then the fixture's `expect.*` assertions. The model judges are optional
 and receive the redacted transcript as evidence plus a single closed question:
-`LlmJudge` calls the Anthropic API with a key, `CommandJudge` runs a command
-line tool (`claude -p`, `codex exec`, anything that prints the answer) so the
-judge can run on a Claude Code or Codex subscription with no API key, and
-`AgentSdkJudge` uses the `claude-agent-sdk` package when it is installed. See
-docs/judges.md.
+`LlmJudge` calls the Anthropic API with a key, `OpenAICompatibleJudge` posts to
+any `/chat/completions` endpoint (OpenAI, Groq, Gemini, OpenRouter, a local
+Ollama, your own URL), `CommandJudge` runs a command line tool (`claude -p`,
+`codex exec`, anything that prints the answer) so the judge can run on a Claude
+Code or Codex subscription with no API key, and `AgentSdkJudge` uses the
+`claude-agent-sdk` package when it is installed. The rubric judge is the gate; a
+model judge can only add a failure. See docs/judges.md and docs/no-llm.md.
 
 Every check carries a severity. A failed `hard` check fails the attempt; a
 failed `soft` check makes it `partial` (see agent_eval.report.decide_status).
@@ -23,7 +25,7 @@ import re
 import shlex
 import shutil
 import subprocess
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -381,7 +383,19 @@ JUDGE_COMMANDS: dict[str, list[str]] = {
         "-",
     ],
 }
-JUDGE_CHOICES = ("auto", "none", "api", "claude-code", "codex", "claude-agent-sdk")
+JUDGE_CHOICES = (
+    "auto",
+    "none",
+    "api",
+    "claude-code",
+    "codex",
+    "claude-agent-sdk",
+    "openai",
+    "groq",
+    "gemini",
+    "openrouter",
+    "ollama",
+)
 JUDGE_ENV = "AGENT_EVAL_JUDGE"
 AGENT_SDK_MODEL = "haiku"
 
@@ -556,35 +570,199 @@ class AgentSdkJudge:
         )
 
 
-def select_judges(
-    choice: str = "auto", command: str | None = None, *, env: dict[str, str] | None = None
-) -> list[Judge]:
-    """The judges for `--judge CHOICE` / `--judge-cmd COMMAND`: the rubric judge always, plus one model judge.
+@dataclass(frozen=True)
+class OpenAICompatiblePreset:
+    """Where an OpenAI-compatible `--judge` preset posts, the variable holding its key, its default model."""
 
-    `auto` (the default) reads $AGENT_EVAL_JUDGE, else uses the API judge when
-    ANTHROPIC_API_KEY is set and nothing else otherwise. `none` is rubric only.
-    `api` requires the key. `claude-code` and `codex` run the presets in
+    base_url: str
+    key_env: str | None  # None: the server takes no key (a local Ollama)
+    model: str
+
+
+#: `--judge` presets that speak the OpenAI chat-completions shape. The default models are small and
+#: current on 2026-12-07; `--judge-model` overrides any of them. The OpenAI default accepts
+#: `temperature: 0` and `max_tokens`, which the GPT-5 reasoning models reject.
+OPENAI_COMPATIBLE_PRESETS: dict[str, OpenAICompatiblePreset] = {
+    "openai": OpenAICompatiblePreset("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-4.1-mini"),
+    "groq": OpenAICompatiblePreset(
+        "https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile"
+    ),
+    "gemini": OpenAICompatiblePreset(
+        "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY", "gemini-2.5-flash"
+    ),
+    "openrouter": OpenAICompatiblePreset(
+        "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "openai/gpt-4.1-mini"
+    ),
+    "ollama": OpenAICompatiblePreset("http://localhost:11434/v1", None, "llama3.2"),
+}
+GENERIC_OPENAI_LABEL = "openai-compatible"
+#: The choices `--judge-model` / `--judge-key-env` apply to (plus `--judge-url`).
+MODEL_FLAG_CHOICES = ("api", *OPENAI_COMPATIBLE_PRESETS)
+
+
+class OpenAICompatibleJudge:
+    """The closed question through any `POST {base_url}/chat/completions` endpoint.
+
+    One request: `{"model", "messages": [system, user], "temperature": 0,
+    "max_tokens"}` with `Authorization: Bearer <key>` when a key is given. The
+    reply's `choices[0].message.content` is the model's text. An HTTP error, a
+    non-JSON body, an `error` object, a refusal (`message.refusal` or
+    `finish_reason: content_filter`) and a timeout are all `ModelCallError`,
+    which `closed_question_verdict` turns into the failed check `llm_request`.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        api_key: str | None = None,
+        *,
+        label: str = GENERIC_OPENAI_LABEL,
+        post: Callable[..., requests.Response] = requests.post,
+        timeout: float = 60.0,
+        max_evidence_chars: int = 12_000,
+    ) -> None:
+        """Keep the endpoint, the model id, the optional key, the HTTP function and the evidence budget."""
+        if not base_url.strip():
+            raise ValueError("the judge URL must not be empty")
+        if not model.strip():
+            raise ValueError("the judge model must not be empty")
+        self.base_url = base_url.rstrip("/")
+        self.model, self.api_key, self.label = model, api_key, label
+        self.name = f"llm-{label}"
+        self._post, self.timeout, self.max_evidence_chars = post, timeout, max_evidence_chars
+
+    @property
+    def url(self) -> str:
+        """The exact URL posted to."""
+        return f"{self.base_url}/chat/completions"
+
+    def call_model(self, system: str, user: str) -> str:
+        """One chat completion; returns the model's text or raises ModelCallError."""
+        body = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "temperature": 0,
+            "max_tokens": 1024,
+        }
+        headers = {"content-type": "application/json"}
+        if self.api_key:
+            headers["authorization"] = f"Bearer {self.api_key}"
+        try:
+            response = self._post(self.url, headers=headers, json=body, timeout=self.timeout)
+            if response.status_code >= 400:
+                raise ModelCallError(f"HTTP {response.status_code}: {response.text[:200]}")
+            data = response.json()
+        except requests.Timeout as exc:
+            raise ModelCallError(f"timed out after {self.timeout:.0f}s: {exc}") from exc
+        except requests.RequestException as exc:
+            raise ModelCallError(str(exc)) from exc
+        except ValueError as exc:
+            raise ModelCallError(f"response is not JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ModelCallError("response is not a JSON object")
+        if data.get("error") is not None:
+            raise ModelCallError(f"the server reported an error: {json.dumps(data['error'])[:200]}")
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise ModelCallError("response has no choices")
+        first = choices[0]
+        message = first.get("message")
+        if not isinstance(message, dict):
+            raise ModelCallError("the first choice has no message")
+        if message.get("refusal") or first.get("finish_reason") == "content_filter":
+            raise ModelCallError("model declined to answer")
+        content = message.get("content")
+        if isinstance(content, list):  # some servers return content parts
+            return "".join(
+                str(p.get("text", "")) for p in content if isinstance(p, dict) and p.get("type") == "text"
+            )
+        return "" if content is None else str(content)
+
+    def judge(self, fixture: Fixture, transcript: Transcript) -> Verdict:
+        """Ask the fixture's question over the redacted evidence; skipped when the fixture asks none."""
+        return closed_question_verdict(
+            self.name, self.call_model, fixture, transcript, self.max_evidence_chars
+        )
+
+
+def resolve_auto(environ: Mapping[str, str]) -> str:
+    """What `--judge auto` means in this environment.
+
+    `$AGENT_EVAL_JUDGE` if set, else `api` with ANTHROPIC_API_KEY, else `openai`
+    with OPENAI_API_KEY, else `none`.
+    """
+    if forced := environ.get(JUDGE_ENV, "").strip():
+        return forced
+    if environ.get("ANTHROPIC_API_KEY"):
+        return "api"
+    if environ.get("OPENAI_API_KEY"):
+        return "openai"
+    return "none"
+
+
+def select_judges(
+    choice: str = "auto",
+    command: str | None = None,
+    *,
+    url: str | None = None,
+    model: str | None = None,
+    key_env: str | None = None,
+    env: dict[str, str] | None = None,
+) -> list[Judge]:
+    """The judges for `--judge` / `--judge-cmd` / `--judge-url`: the rubric judge always, plus one model.
+
+    `auto` (the default) resolves through `resolve_auto`: $AGENT_EVAL_JUDGE, else
+    `api` with ANTHROPIC_API_KEY, else `openai` with OPENAI_API_KEY, else `none`
+    (rubric only). `api` requires the Anthropic key. `openai`, `groq`, `gemini`,
+    `openrouter` and `ollama` post to the OpenAI-compatible endpoint in
+    OPENAI_COMPATIBLE_PRESETS with the key from that preset's variable (`ollama`
+    needs none); `url` is the same judge against any `{url}/chat/completions`
+    and then needs `model`. `model` and `key_env` override the preset's default
+    model and key variable (and the Anthropic one for `api`); with any other
+    choice they are a usage error. `claude-code` and `codex` run the presets in
     JUDGE_COMMANDS. `claude-agent-sdk` uses the package when importable, else the
-    `claude-code` command. `command` is a shell-quoted string run as is. A preset
-    whose binary is not on PATH raises ValueError so the operator sees it once,
-    at startup, instead of once per fixture.
+    `claude-code` command. `command` is a shell-quoted string run as is. A
+    missing key or a preset whose binary is not on PATH raises ValueError so the
+    operator sees it once, at startup, instead of once per fixture.
     """
     environ = os.environ if env is None else env
     judges: list[Judge] = [RubricJudge()]
+    if command and url:
+        raise ValueError("--judge-cmd and --judge-url are two model judges; pick one")
     if command:
+        if model or key_env:
+            raise ValueError("--judge-model / --judge-key-env do not apply to --judge-cmd")
         judges.append(CommandJudge(shlex.split(command), label="command"))
         return judges
+    if url:
+        if not model:
+            raise ValueError("--judge-url needs --judge-model (the server's model id)")
+        api_key = _key_from(environ, key_env, "--judge-url") if key_env else None
+        judges.append(OpenAICompatibleJudge(url, model, api_key))
+        return judges
     if choice == "auto":
-        choice = environ.get(JUDGE_ENV, "").strip() or ("api" if environ.get("ANTHROPIC_API_KEY") else "none")
+        choice = resolve_auto(environ)
     if choice not in JUDGE_CHOICES:
         raise ValueError(f"unknown judge {choice!r}; choose from {', '.join(JUDGE_CHOICES)}")
+    if (model or key_env) and choice not in MODEL_FLAG_CHOICES:
+        raise ValueError(
+            f"--judge-model / --judge-key-env apply to --judge {', '.join(MODEL_FLAG_CHOICES)} and "
+            f"--judge-url, not to --judge {choice}"
+        )
     if choice == "none":
         return judges
     if choice == "api":
-        api_key = environ.get("ANTHROPIC_API_KEY")
-        if not api_key:
-            raise ValueError("--judge api needs ANTHROPIC_API_KEY (or use --judge claude-code / codex)")
-        judges.append(LlmJudge(api_key))
+        api_key = _key_from(environ, key_env or "ANTHROPIC_API_KEY", "--judge api")
+        judges.append(LlmJudge(api_key, model or DEFAULT_MODEL))
+        return judges
+    if choice in OPENAI_COMPATIBLE_PRESETS:
+        compatible = OPENAI_COMPATIBLE_PRESETS[choice]
+        variable = key_env or compatible.key_env
+        api_key = _key_from(environ, variable, f"--judge {choice}") if variable else None
+        judges.append(
+            OpenAICompatibleJudge(compatible.base_url, model or compatible.model, api_key, label=choice)
+        )
         return judges
     if choice == "claude-agent-sdk" and AgentSdkJudge.available():
         judges.append(AgentSdkJudge())
@@ -597,8 +775,18 @@ def select_judges(
     return judges
 
 
+def _key_from(environ: Mapping[str, str], variable: str, flag: str) -> str:
+    """The key in `environ[variable]`, or a ValueError naming the flag that needs it."""
+    key = environ.get(variable, "").strip()
+    if not key:
+        raise ValueError(
+            f"{flag} needs {variable} in the environment (or use --judge none, claude-code or codex)"
+        )
+    return key
+
+
 def default_judges(allow_llm: bool = True) -> list[Judge]:
-    """The rubric judge always; the LLM judge only if ANTHROPIC_API_KEY is set (`select_judges("auto")`)."""
+    """The rubric judge always; a model judge only when `select_judges("auto")` finds a key or a preset."""
     if not allow_llm:
         return [RubricJudge()]
     return select_judges("auto")

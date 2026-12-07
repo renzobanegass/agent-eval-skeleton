@@ -166,6 +166,16 @@ the user's own machine and subscription, `--judge-cmd` takes any command that
 prints the same JSON answer, and `--judge api` keeps the direct HTTP path. The
 harness never reads or stores a credential; the CLI does its own login.
 
+Since 0.6 the same closed question can go to any OpenAI-compatible
+`/chat/completions` endpoint (`--judge openai | groq | gemini | openrouter |
+ollama`, or `--judge-url` for anything else), one class with the provider in
+three fields (URL, key variable, default model) rather than one class per
+provider: the prompt, the parsing and the failure modes are identical, so
+nothing else should differ. `auto` picks `api` with `ANTHROPIC_API_KEY`, else
+`openai` with `OPENAI_API_KEY`, else no model judge, and `run` says so on one
+line with the number of fixtures whose question went unasked. The no-model
+path stays the primary one: [no-llm.md](no-llm.md) lists what it measures.
+
 ## Why faults are injected in the client path
 
 Transport faults (`faults: [{drop_events_after: N}, {retry_answer: true},

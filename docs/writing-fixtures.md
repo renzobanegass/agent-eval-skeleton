@@ -169,9 +169,12 @@ min_pass_rate: 1.0              # 0.0-1.0. Under `run --repeat N`, pass iff pass
 # ---- optional LLM judge ----------------------------------------------------
 judge:
   question: Did the agent publish to the audience the user chose?
-                                # one closed yes/no question. Only used when ANTHROPIC_API_KEY is
-                                # set and --no-llm-judge is not given; the judge sees the redacted
-                                # transcript as evidence and must quote it
+                                # one closed yes/no question. Only asked when a model judge is on
+                                # (--judge api|claude-code|codex|openai|groq|gemini|openrouter|ollama,
+                                # --judge-url, --judge-cmd, or `auto` finding ANTHROPIC_API_KEY /
+                                # OPENAI_API_KEY; docs/judges.md). The judge sees the redacted
+                                # transcript as evidence and must quote it. With --judge none the
+                                # question is skipped and `run` prints how many fixtures asked one
 ```
 
 ### Always-on checks you did not write

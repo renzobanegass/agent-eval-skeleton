@@ -13,7 +13,7 @@ import json
 import os
 import sys
 import traceback
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -31,7 +31,7 @@ from agent_eval.client import HttpAgent
 from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
 from agent_eval.init import FRAMEWORKS, InitError, available_packs, init_project
-from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, select_judges
+from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, select_judges
 from agent_eval.protocol import Agent
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
 from agent_eval.runner import RunOptions, run_suite
@@ -107,15 +107,32 @@ def build_parser() -> argparse.ArgumentParser:
         choices=JUDGE_CHOICES,
         default="auto",
         help=(
-            f"model judge: auto (default: ${JUDGE_ENV}, else api with ANTHROPIC_API_KEY, else none), none, "
-            "api, claude-code (`claude -p`, subscription), codex (`codex exec`, subscription), "
-            "claude-agent-sdk (the package if installed, else claude-code)"
+            f"model judge: auto (default: ${JUDGE_ENV}, else api with ANTHROPIC_API_KEY, else openai with "
+            "OPENAI_API_KEY, else none), none (rubric only, the gate), api (Anthropic, ANTHROPIC_API_KEY), "
+            "claude-code (`claude -p`, subscription), codex (`codex exec`, subscription), "
+            "claude-agent-sdk (the package if installed, else claude-code), openai / groq / gemini / "
+            "openrouter (OpenAI-compatible, <PROVIDER>_API_KEY), ollama (http://localhost:11434, no key)"
         ),
     )
     run.add_argument(
         "--judge-cmd",
         metavar="'CMD ARGS...'",
         help="model judge: run this command (shell words; {system} / {prompt} placeholders, else stdin)",
+    )
+    run.add_argument(
+        "--judge-url",
+        metavar="URL",
+        help="model judge: POST URL/chat/completions (OpenAI shape); needs --judge-model",
+    )
+    run.add_argument(
+        "--judge-model",
+        metavar="MODEL",
+        help="model id for --judge-url; overrides the default of api/openai/groq/gemini/openrouter/ollama",
+    )
+    run.add_argument(
+        "--judge-key-env",
+        metavar="VAR",
+        help="variable holding the bearer key for --judge-url (default: no key sent); overrides a preset's",
     )
     run.add_argument("--no-llm-judge", action="store_true", help="same as --judge none")
     run.add_argument("--verbose", action="store_true", help="print each failed check under its fixture")
@@ -253,6 +270,27 @@ def _failed_lines(result: FixtureResult, repeat: int) -> list[str]:
     return lines
 
 
+def model_judge_off_line(judges: Sequence[Judge], choice: str, fixtures: Sequence[Fixture]) -> str | None:
+    """The one line `run` prints when no model judge is on, or None when one is.
+
+    Names why (`--judge none`, or `auto` finding no key) and how many fixtures
+    carry a `judge.question` that will therefore go unasked; the rubric judge
+    still grades every one of them.
+    """
+    if len(judges) > 1:
+        return None
+    asking = sum(1 for f in fixtures if f.judge_question)
+    why = (
+        "--judge none"
+        if choice == "none"
+        else f"auto: no ANTHROPIC_API_KEY or OPENAI_API_KEY and ${JUDGE_ENV} unset; pass --judge to add one"
+    )
+    return (
+        f"model judge: off ({why}); {asking} of {len(fixtures)} fixture(s) ask a judge.question, "
+        "graded by the rubric judge only"
+    )
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     """`init`: write the scaffold, print one line per file and the command to run next."""
     try:
@@ -271,10 +309,16 @@ def cmd_run(args: argparse.Namespace) -> int:
         raise CliError("--repeat must be at least 1")
     fixtures, suite = load_cases(args)
     agent = build_agent(args)
+    choice = "none" if args.no_llm_judge else args.judge
     try:
-        judges = select_judges("none" if args.no_llm_judge else args.judge, args.judge_cmd)
+        judges = select_judges(
+            choice, args.judge_cmd, url=args.judge_url, model=args.judge_model, key_env=args.judge_key_env
+        )
     except ValueError as exc:
         raise CliError(f"judge error: {exc}") from exc
+    off_line = model_judge_off_line(judges, choice, fixtures)
+    if off_line:
+        print(off_line, file=sys.stderr if args.json else sys.stdout)
     results = run_suite(agent, fixtures, judges, RunOptions(timeout=args.timeout), repeat=args.repeat)
     report = build_report(
         results,

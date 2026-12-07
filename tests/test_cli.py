@@ -49,6 +49,39 @@ def test_run_writes_the_new_columns_and_says_what_to_open(tmp_path: Path, capsys
     assert stdout.rstrip().endswith(f"0 blocked, 0 error -> open {out / 'report.md'}")
 
 
+def test_run_says_when_the_model_judge_is_off_and_how_many_questions_went_unasked(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    for variable in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AGENT_EVAL_JUDGE"):
+        monkeypatch.delenv(variable, raising=False)
+    questions = sum(1 for f in FIXTURES.glob("*.yaml") if "judge:" in f.read_text())
+    total = len(list(FIXTURES.glob("*.yaml")))
+    assert questions == 3 and total == 12
+    # --judge none (what the tests' BASE passes as --no-llm-judge): the reason is the flag.
+    assert run(tmp_path / "a") == 0
+    out = capsys.readouterr().out
+    assert out.startswith(
+        f"model judge: off (--judge none); {questions} of {total} fixture(s) ask a judge.question, "
+        "graded by the rubric judge only\n"
+    )
+    # auto with no key: the reason names the variables and the flag that adds a judge.
+    argv = ["run", "--agent", TOY, "--fixtures", str(FIXTURES), "--timeout", "10"]
+    assert main([*argv, "--report", str(tmp_path / "b")]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "model judge: off (auto: no ANTHROPIC_API_KEY or OPENAI_API_KEY and $AGENT_EVAL_JUDGE unset"
+    )
+    assert f"pass --judge to add one); {questions} of {total} fixture(s)" in out.splitlines()[0]
+    # The report records which judges ran, so the skipped questions are visible after the fact too.
+    report = report_of(tmp_path / "b")
+    assert report["judges"] == ["rubric"]
+    assert "· Judges: rubric ·" in (tmp_path / "b" / "report.md").read_text()
+    # --json keeps stdout as one object; the line moves to stderr.
+    assert main([*argv, "--report", str(tmp_path / "c"), "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["exit_code"] == 0 and captured.err.startswith("model judge: off (auto")
+
+
 def test_repeat_prints_intervals_and_json_mode_prints_one_object(tmp_path: Path, capsys) -> None:
     out = tmp_path / "out"
     assert run(out, "--repeat", "5", "--json") == 0

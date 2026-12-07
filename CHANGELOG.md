@@ -9,6 +9,52 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ### Added
 
+- **OpenAI-compatible model judges** (`agent_eval.judge.OpenAICompatibleJudge`):
+  the same closed question, system prompt and `{"answer", "evidence"}` parsing
+  as the other model judges, sent as `POST {base_url}/chat/completions` with
+  `{"model", "messages": [system, user], "temperature": 0, "max_tokens"}` and a
+  bearer key read from an environment variable. Presets in `--judge` /
+  `select_judges`: `openai` (`api.openai.com/v1`, `OPENAI_API_KEY`,
+  `gpt-4.1-mini`), `groq` (`api.groq.com/openai/v1`, `GROQ_API_KEY`,
+  `llama-3.3-70b-versatile`), `gemini`
+  (`generativelanguage.googleapis.com/v1beta/openai`, `GEMINI_API_KEY`,
+  `gemini-2.5-flash`), `openrouter` (`openrouter.ai/api/v1`,
+  `OPENROUTER_API_KEY`, `openai/gpt-4.1-mini`), `ollama`
+  (`http://localhost:11434/v1`, no key, `llama3.2`), plus the generic
+  `--judge-url URL --judge-model M [--judge-key-env VAR]` for vLLM, LM Studio
+  or a gateway. `--judge-model` and `--judge-key-env` also override the default
+  model and key variable of `api` and of each preset; with any other judge they
+  are a usage error. HTTP 4xx/5xx, a non-JSON body, an `error` object, a
+  refusal (`message.refusal`, `finish_reason: content_filter`), a timeout and an
+  unparseable reply are the failed checks `llm_request` / `llm_answer`, never a
+  crash. Judge names in the report: `llm-openai`, `llm-groq`, `llm-gemini`,
+  `llm-openrouter`, `llm-ollama`, `llm-openai-compatible`. The existing choices
+  (`api`, `claude-code`, `codex`, `claude-agent-sdk`, `--judge-cmd`) are
+  unchanged. Tests: `tests/test_openai_judge.py` (patched `post` for every
+  path, `select_judges` per preset, the CLI end to end against a fake
+  `/chat/completions` server on localhost, byte-identical reruns).
+- `agent-eval run` prints one line when no model judge is on (`model judge: off
+  (--judge none); 3 of 12 fixture(s) ask a judge.question, graded by the
+  rubric judge only`), with the reason (`--judge none`, or `auto` finding no
+  key) so the skipped questions are visible; under `--json` the line goes to
+  stderr. `agent_eval.cli.model_judge_off_line`.
+- `docs/no-llm.md`: what you can measure with zero model calls, every
+  deterministic check with the fixture key that drives it, and what the model
+  judge adds. `docs/judges.md` opens with a table of every judge (cost, key,
+  offline). README presents the rubric judge first, as the gate, with the
+  model judge as optional and failure-only.
+
+### Changed
+
+- `--judge auto` now resolves to `openai` when `OPENAI_API_KEY` is set and
+  `ANTHROPIC_API_KEY` is not (order: `$AGENT_EVAL_JUDGE`, `api`, `openai`,
+  `none`). A shell with only `OPENAI_API_KEY` exported therefore now calls
+  OpenAI on fixtures with a `judge.question`; pass `--judge none` to keep the
+  rubric-only run. `select_judges` gained keyword arguments `url`, `model` and
+  `key_env`; `resolve_auto(environ)` is the one place the `auto` rule lives.
+- SECURITY.md lists the OpenAI-compatible endpoints and the CLI judges among
+  the destinations that can receive the redacted transcript.
+
 - **Fixture packs** (`packs/fintech/`, `packs/devops/`, `packs/support/`): three
   domain suites, 11 + 12 + 10 fixtures, each directory with `fixtures/*.yaml`
   (one behaviour per file, ids prefixed with the pack name), a frozen

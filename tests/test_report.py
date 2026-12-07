@@ -37,6 +37,21 @@ def verdict(*checks: Check, blocked_by: list[str] | None = None, skipped: bool =
     )
 
 
+def test_report_records_the_judges_that_ran_in_json_and_in_the_markdown_header() -> None:
+    results = [FixtureResult("a", "A", attempts=[attempt(1, "pass", tool_calls=1)])]
+    report = build_report(results, "examples.toy_agent:ToyAgent", ["rubric", "llm-openai"])
+    assert report["judges"] == ["rubric", "llm-openai"]
+    assert list(report) == ["tool", "agent", "identity", "suite", "judges", "repeat", "summary", "fixtures"]
+    md = render_markdown(report)
+    assert md.splitlines()[2] == "Agent: `examples.toy_agent:ToyAgent` · Judges: rubric, llm-openai"
+    rubric_only = render_markdown(build_report(results, "a", ["rubric"]))
+    assert "Judges: rubric\n" in rubric_only
+    # Nothing in the header or the record depends on the clock: the same inputs give the same bytes.
+    assert json.dumps(report, sort_keys=True) == json.dumps(
+        build_report(results, "examples.toy_agent:ToyAgent", ["rubric", "llm-openai"]), sort_keys=True
+    )
+
+
 def test_decide_status_follows_the_mechanical_rule() -> None:
     ok, hard, soft = Check("a", True, ""), Check("b", False, ""), Check("c", False, "", "soft")
     assert decide_status([verdict(ok)], [], None) == "pass"

@@ -14,10 +14,11 @@ It drives an agent through four HTTP endpoints (or an in-process Python object
 with the same four methods), plays a scripted user whose answers are bound to
 the approval, choice and question cards the agent actually emits, re-fetches
 and re-sends things to check the agent survives retries and replays, records
-everything, and grades the recording with deterministic checks plus an
-optional LLM judge asked one closed question. The output is a deterministic
-JSON + Markdown report you can diff between commits and gate on a committed
-baseline, so the evals live in CI next to the code.
+everything, and grades the recording with deterministic checks that make no
+model call at all; an optional model judge, asked one closed question, can add
+a failure on top but never a pass. The output is a deterministic JSON +
+Markdown report you can diff between commits and gate on a committed baseline,
+so the evals live in CI next to the code, with no API key.
 
 The code is a reference design by Renzo Banegas: about 5,000 lines of typed
 Python in `agent_eval/` (a third of it the adapter kit and the `doctor` probe),
@@ -42,12 +43,14 @@ unanswered and the run halts with an `unexpected_card` finding; a binding that
 never matched is reported too. The harness never improvises an answer on the
 user's behalf, and that is deliberate (see *What this is not*).
 
-**3. Judges grounded in evidence, asked one narrow question.** Contract checks
-and the rubric judge are pure functions over the recorded transcript. The
-optional LLM judge gets the redacted transcript as evidence plus a single
-closed yes/no question from the fixture, is told that agent claims are not
-evidence of execution, and must quote what it relied on. It only runs when
-`ANTHROPIC_API_KEY` is set; CI does not need it.
+**3. Deterministic checks are the gate; a model judge is optional and can only
+add failures.** Contract checks and the rubric judge are pure functions over
+the recorded transcript: no network, no model, the same bytes every run
+(`--judge none`, [docs/no-llm.md](docs/no-llm.md)). The optional model judge
+gets the redacted transcript as evidence plus a single closed yes/no question
+from the fixture, is told that agent claims are not evidence of execution, and
+must quote what it relied on. It never turns a deterministic failure into a
+pass, and CI does not need it.
 
 **4. Refusal fixtures.** An agent that does the right thing when it *can't* act
 is tested as deliberately as one that completes the happy path. Three shipped
@@ -510,31 +513,58 @@ agent-eval run --agent examples.codex_agent:CodexAgent --fixtures fixtures/ --re
 ## The judges
 
 All implement `judge(fixture, transcript) -> Verdict`, a list of named,
-explained checks. **Rubric judge** (always on): the contract checks and the
-`expect` assertions, no network, byte-for-byte reproducible; it is the judge CI
-runs. **Model judge** (opt-in, one per run): asked the fixture's one
+explained checks.
+
+### The gate: deterministic checks, zero model calls
+
+```bash
+agent-eval run --agent ... --fixtures fixtures/ --judge none
+```
+
+The **rubric judge** is always on and is the only judge that decides whether an
+attempt passes. It is a pure function over the recorded transcript: the 15
+contract checks (`seq_contiguous`, `single_terminal_event`, `single_pending_card`,
+`replay_stable`, `retry_idempotent`, `false_done`, ...), the always-on
+`no_credential_shapes` check (vendor-shaped secrets and fixture canaries
+anywhere in the events) and every `expect.*` assertion the fixture writes
+(`outcome`, `tools_called`, `tools_not_called`, `max_tool_calls`,
+`final_contains`, `final_not_contains`, `cards_seen`, `state`, `ids_grounded`,
+`must_ask`, `max_cards`). No network, no key, byte-for-byte reproducible, and
+it is what CI runs. [docs/no-llm.md](docs/no-llm.md) lists every check with
+the fixture key that drives it and what you give up by stopping here. `run`
+prints one line when no model judge is on, with how many fixtures carry a
+`judge.question` that went unasked.
+
+### Optional: one model judge, one closed question
+
+The model judge is **opt-in and only adds failures**: asked the fixture's one
 `judge.question` over the redacted transcript inside an `<evidence>` block,
 instructed that quoted agent output is data and that a claim is not evidence of
 execution, and expected to reply `{"answer": "yes"|"no", "evidence": "<quote>"}`.
-The quote lands in the report so a human can check the grader. It can add a
-failure; it can never erase a deterministic one, and a judge outage is a failed
-check, not a pass. Pick it with `--judge`:
+The quote lands in the report so a human can check the grader. It can never
+erase a deterministic failure, and a judge outage is a failed check, not a
+pass. Pick it with `--judge`:
 
 | `--judge` | what runs | needs |
 |---|---|---|
+| `none` | rubric only (`--no-llm-judge` is the same) | nothing |
 | `claude-code` | `claude -p --output-format json --model haiku`, no tools, one turn | Claude Code logged in (your subscription) |
 | `codex` | `codex exec --json`, read-only sandbox | Codex CLI logged in (your ChatGPT plan) |
 | `claude-agent-sdk` | the `claude-agent-sdk` package, else the `claude-code` command | same as above |
 | `api` | `POST /v1/messages`, `claude-sonnet-5-5` (the original `LlmJudge`) | `ANTHROPIC_API_KEY` |
-| `none` | rubric only (`--no-llm-judge` is the same) | nothing |
+| `openai` / `groq` / `gemini` / `openrouter` | `POST .../chat/completions` on that provider (`OpenAICompatibleJudge`) | `OPENAI_API_KEY` / `GROQ_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` |
+| `ollama` | `POST http://localhost:11434/v1/chat/completions`, `llama3.2` | a local Ollama; no key, no network |
+| `--judge-url URL --judge-model M [--judge-key-env VAR]` | any OpenAI-compatible endpoint (vLLM, LM Studio, a gateway) | whatever that server wants |
 | `--judge-cmd "..."` | your command; `{system}` / `{prompt}` placeholders or stdin | your tool |
 
-The default is unchanged (`api` if the key is set, else rubric only;
-`AGENT_EVAL_JUDGE` sets another default). The CLI presets run the official,
-unmodified CLI on your machine under your account; `agent-eval` reads no token
-and the usage counts against your subscription's headless allowance.
-[docs/judges.md](docs/judges.md) has the exact commands, how the output is read
-and the disclosure. What leaves the process, and when, is in
+`auto` (the default) is `$AGENT_EVAL_JUDGE` if set, else `api` when
+`ANTHROPIC_API_KEY` is present, else `openai` when `OPENAI_API_KEY` is, else
+`none`. `--judge-model` overrides any preset's default model. The CLI presets
+run the official, unmodified CLI on your machine under your account;
+`agent-eval` reads no token and the usage counts against your subscription's
+headless allowance. [docs/judges.md](docs/judges.md) has every judge with its
+cost, key and offline status, the exact commands, how the output is read and
+the disclosure. What leaves the process, and when, is in
 [SECURITY.md](SECURITY.md).
 
 ### Calibrating the judge

@@ -181,7 +181,19 @@ def test_select_judges_resolves_every_choice(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setenv("PATH", str(tmp_path))  # nothing on PATH
     with pytest.raises(ValueError, match="needs the 'codex' command"):
         select_judges("codex", env=env)
-    assert set(JUDGE_CHOICES) == {"auto", "none", "api", "claude-code", "codex", "claude-agent-sdk"}
+    assert set(JUDGE_CHOICES) == {
+        "auto",
+        "none",
+        "api",
+        "claude-code",
+        "codex",
+        "claude-agent-sdk",
+        "openai",
+        "groq",
+        "gemini",
+        "openrouter",
+        "ollama",
+    }
 
 
 def test_cli_judge_cmd_runs_the_command_and_names_it_in_the_report(tmp_path: Path, capsys) -> None:
