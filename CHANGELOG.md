@@ -7,6 +7,8 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-07
+
 ### Added
 
 - **TypeScript adapter kit and two Node framework examples** (`adapters/typescript/`,
@@ -402,6 +404,7 @@ minor bump may change the contract, and the changelog says exactly where.
   (three refusals), tests, `.github/workflows/evals.yml`.
 
 [Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.3.0...HEAD
+[0.5.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/dc54b36...v0.3.0
 [0.2.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/453f25b...dc54b36
