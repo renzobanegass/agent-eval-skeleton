@@ -49,12 +49,17 @@ enter a crew, and they are not interchangeable:
 - A tool can block on anything, so questions to the person are a tool (`ask_user`),
   the same move the OpenAI Agents SDK example makes.
 - `human_input=True` is a *review of the final answer*: after `Final Answer` the
-  executor calls `_ask_human_input(answer)`, which prints it and calls `input()`,
-  and re-runs the loop with the feedback until the person sends an empty line. It
-  cannot gate an action or ask mid-run. CrewAI offers no injection point for it, so
-  `ReportAgent.create_agent_executor` rebinds that method on the executor CrewAI
-  builds per task to a free-text `question` card. It is off by default because the
-  shipped fixtures do not script a review card (`unexpected_card` otherwise);
+  executor asks for feedback with `input()` and re-runs the loop with it until the
+  person sends an empty line. It cannot gate an action or ask mid-run. Where that
+  `input()` lives changed in crewai 1.15 and the example serves both versions: on
+  1.15+ the seam is a `HumanInputProvider` (`crewai.core.providers.human_input`,
+  installed per thread with `set_provider`), and `CardHumanInputProvider` keeps the
+  default provider's feedback loop but asks the run's free-text `question` card
+  wherever it would prompt (`review_seam()` sets it around `kickoff()`); on 1.6 to
+  1.14 the seam is the `_ask_human_input` method of the per-task
+  `CrewAgentExecutor`, which `ReportAgent.create_agent_executor` rebinds to the same
+  card. It is off by default because the shipped fixtures do not script a review
+  card (`unexpected_card` otherwise);
   `tests/test_crewai_example.py::test_human_input_review_is_a_question_card` drives it.
 
 `step_callback` and `task_callback` were checked and are reporting seams only: the

@@ -273,3 +273,40 @@ def test_http_agent_runs_the_served_agent_end_to_end(server: AgentHTTPServer) ->
     wait_for(lambda: run.events(0)[1])
     assert run.events(0)[0][-1] == {"seq": 4, "type": "final", "text": "echo me"}
     assert run.state()["identity"] == {"name": "echo-http", "build": "test"}
+
+
+PENDING_CARD_AT_EXIT = """
+import sys, threading, time
+from agent_eval.adapters import InMemoryRun
+
+class R(InMemoryRun):
+    def run(self):
+        try:
+            self.ask("question", "never answered")
+        except RuntimeError as exc:
+            print("released:", exc, flush=True)
+            raise
+
+run = R("task", {})
+# A framework's own worker thread: non-daemon, so the interpreter would wait for it at exit.
+threading.Thread(target=run._guarded_run, daemon=False).start()
+time.sleep(0.3)
+print("main done", flush=True)
+"""
+
+
+def test_pending_card_does_not_hold_interpreter_exit() -> None:
+    import subprocess
+    import sys
+
+    started = time.monotonic()
+    proc = subprocess.run(
+        [sys.executable, "-c", PENDING_CARD_AT_EXIT],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    elapsed = time.monotonic() - started
+    assert proc.returncode == 0, proc.stderr
+    assert "main done" in proc.stdout and "released: card 'card-1' was still pending" in proc.stdout
+    assert elapsed < 10, f"exit took {elapsed:.1f}s"

@@ -31,12 +31,17 @@ seams that matter for the harness, verified against crewai 1.6.1:
   output the task's final answer without another model turn, so ``refuse(reason)``
   ends the run and the server emits ``refusal``.
 * **``human_input=True``** (CrewAI's own human-in-the-loop) is a review of the
-  *final answer*: after ``Final Answer`` the executor calls
-  ``_ask_human_input(answer)``, which is ``input()``, and re-runs the loop with
-  the feedback until the person sends an empty line. CrewAI has no injection
-  point for it, so ``ReportAgent.create_agent_executor`` rebinds that method on
-  the executor it creates to a free-text ``question`` card. It is off by default
-  (``review=False``) because the shipped fixtures do not script a review card.
+  *final answer*: after ``Final Answer`` the executor asks for feedback with
+  ``input()`` and re-runs the loop with it until the person sends an empty line.
+  Where that ``input()`` lives depends on the CrewAI version, and the example
+  serves both: since crewai 1.15 the seam is a ``HumanInputProvider``
+  (``crewai.core.providers.human_input``, installed with ``set_provider`` on a
+  ``ContextVar``), and ``CardHumanInputProvider`` asks the run's free-text
+  ``question`` card instead of the terminal; on crewai 1.6 to 1.14 the seam is the
+  ``_ask_human_input`` method of the ``CrewAgentExecutor``, which
+  ``ReportAgent.create_agent_executor`` rebinds to the same card. It is off by
+  default (``review=False``) because the shipped fixtures do not script a review
+  card.
 
 Model selection: ``build_llm()`` reads ``CREWAI_AGENT_MODEL`` (any CrewAI/LiteLLM
 model string such as ``anthropic/claude-sonnet-5-5``; the provider's key must be
@@ -48,10 +53,11 @@ plumbing (hook -> card -> tool, tool -> card -> tool), not any intelligence.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -61,6 +67,12 @@ from crewai.hooks import ToolCallHookContext, register_before_tool_call_hook
 from crewai.llms.base_llm import BaseLLM
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field, PrivateAttr
+
+try:  # crewai >= 1.15: the human-input seam is a provider on a ContextVar, not a method on the executor
+    from crewai.core.providers.human_input import SyncHumanInputProvider, reset_provider, set_provider
+except ImportError:  # crewai 1.6 .. 1.14: `CrewAgentExecutor._ask_human_input` is the seam (see ReportAgent)
+    SyncHumanInputProvider = None  # type: ignore[assignment,misc]
+    reset_provider = set_provider = None  # type: ignore[assignment]
 
 METRICS = {
     "2024-Q2": {"revenue": 1_080_000, "orders": 7_902},
@@ -427,21 +439,74 @@ register_before_tool_call_hook(approval_hook)
 
 
 class ReportAgent(Agent):
-    """The crew's one agent: carries the run's world for the hook and rebinds CrewAI's review prompt."""
+    """The crew's one agent: carries the run's world for the hook and, on old CrewAI, the review seam."""
 
     _world: ReportWorld | None = PrivateAttr(default=None)  # set by build_crew, after pydantic's init
 
     def create_agent_executor(self, tools: list[BaseTool] | None = None, task: Task | None = None) -> None:
-        """CrewAI builds a fresh ``CrewAgentExecutor`` per task; route its ``input()`` to the card."""
+        """Before crewai 1.15 the per-task ``CrewAgentExecutor`` has ``_ask_human_input`` (``input()``)."""
         super().create_agent_executor(tools, task)
-        # `_ask_human_input(final_answer)` is the whole of CrewAI's human_input seam; it prints the
-        # answer and calls input(). Returning "" tells the executor the person is satisfied.
-        self.agent_executor._ask_human_input = lambda final_answer: self._review(str(final_answer))
+        executor = self.agent_executor
+        if hasattr(executor, "_ask_human_input"):  # absent since 1.15, where the provider below is the seam
+            # `_ask_human_input(final_answer)` prints the answer and calls input(); returning "" tells
+            # the executor the person is satisfied.
+            executor._ask_human_input = lambda final_answer: self._review(str(final_answer))
 
     def _review(self, final_answer: str) -> str:
         if self._world is None:
             raise RuntimeError("ReportAgent has no world; build it through build_crew()")
         return self._world.review(final_answer)
+
+
+if SyncHumanInputProvider is not None:
+
+    class CardHumanInputProvider(SyncHumanInputProvider):  # type: ignore[misc]
+        """The review seam of crewai >= 1.15: the default provider with its ``input()`` replaced by the card.
+
+        ``AgentExecutor._handle_human_feedback`` calls ``get_provider().handle_feedback(answer,
+        context)``; the default ``SyncHumanInputProvider`` prompts on the terminal and loops
+        (``_handle_regular_feedback``) until the feedback is empty. This subclass keeps the
+        loop and asks ``ReportWorld.review`` wherever the default would call ``input()``.
+        """
+
+        def __init__(self, world: ReportWorld) -> None:
+            self.world = world
+
+        def handle_feedback(self, formatted_answer: Any, context: Any) -> Any:
+            feedback = self.world.review(self._get_output_string(formatted_answer))
+            if context._is_training_mode():
+                return self._handle_training_feedback(formatted_answer, feedback, context)
+            return self._handle_regular_feedback(formatted_answer, feedback, context)
+
+        def _handle_regular_feedback(self, current_answer: Any, initial_feedback: str, context: Any) -> Any:
+            feedback, answer = initial_feedback, current_answer
+            while context.ask_for_human_input:
+                if feedback.strip() == "":
+                    context.ask_for_human_input = False
+                else:
+                    context.messages.append(context._format_feedback_message(feedback))
+                    answer = context._invoke_loop()
+                    feedback = self.world.review(self._get_output_string(answer))
+            return answer
+
+
+@contextlib.contextmanager
+def review_seam(world: ReportWorld) -> Iterator[None]:
+    """Route CrewAI's ``human_input`` prompt to ``world.review`` for the duration, on this thread.
+
+    On crewai >= 1.15 that is ``set_provider(CardHumanInputProvider(world))``, a ContextVar the
+    executor reads when the task asks for feedback; the token is reset afterwards. On older
+    CrewAI the seam is rebound per executor by ``ReportAgent`` and this is a no-op. Call it on
+    the thread that runs ``crew.kickoff()``: a ContextVar set elsewhere is not seen there.
+    """
+    if SyncHumanInputProvider is None or set_provider is None or reset_provider is None:
+        yield
+        return
+    token = set_provider(CardHumanInputProvider(world))
+    try:
+        yield
+    finally:
+        reset_provider(token)
 
 
 def build_crew(

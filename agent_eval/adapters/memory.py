@@ -28,6 +28,9 @@ What the base class enforces so a subclass cannot get it wrong:
   run that silently stopped.
 * `client_request_id` idempotency on `start()`: same id and body -> the same
   run; same id, different body -> `AgentError` with status 422.
+* A pending card never holds up interpreter exit: `await_answer` wakes every
+  `EXIT_POLL_SECONDS` and raises in the waiting thread once the main thread has
+  finished, so a framework's non-daemon thread blocked on a card still unwinds.
 
 Minimal subclass:
 
@@ -62,6 +65,9 @@ from agent_eval.protocol import (
     CardNotPending,
     InvalidChoice,
 )
+
+#: How often a thread blocked on a card checks that the interpreter is still running.
+EXIT_POLL_SECONDS = 0.5
 
 
 @dataclass
@@ -132,11 +138,20 @@ class InMemoryRun:
             return card_id
 
     def await_answer(self, card_id: str) -> str:
-        """The second half of `ask`: block until `card_id` is answered, return the answer."""
+        """The second half of `ask`: block until `card_id` is answered, return the answer.
+
+        The wait never outlives the interpreter. A framework may run the agent loop on a
+        non-daemon thread of its own (a thread pool, an event loop thread); if the process
+        exits while a card is pending, that thread would otherwise block the exit for ever.
+        Once the main thread has finished, a pending card raises `RuntimeError` in the
+        waiting thread instead, and the run unwinds.
+        """
         with self._answered:
             card = self._cards[card_id]
             while card.answer is None:
-                self._answered.wait()
+                self._answered.wait(timeout=EXIT_POLL_SECONDS)
+                if card.answer is None and not threading.main_thread().is_alive():
+                    raise RuntimeError(f"card {card_id!r} was still pending when the interpreter exited")
             return card.answer
 
     @property

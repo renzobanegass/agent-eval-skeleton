@@ -35,6 +35,7 @@ from examples.crewai_agent.agent import (
     ReportWorld,
     build_crew,
     build_llm,
+    review_seam,
     user_prompt,
 )
 
@@ -83,7 +84,8 @@ class ReportRun(InMemoryRun):
     # -- the run -------------------------------------------------------------------------
 
     def run(self) -> None:
-        output = self.crew.kickoff()
+        with review_seam(self.world):  # crewai >= 1.15: the human_input provider, set on this thread
+            output = self.crew.kickoff()
         if self.world.refusal is not None:
             # `refuse` has result_as_answer=True, so CrewOutput.raw is its output; the reason is the
             # cleaner text (every third tool result carries CrewAI's format reminder as a trailer).

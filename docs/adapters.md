@@ -356,11 +356,15 @@ What the example settles:
   registry is global, so the hook recognises its run through the agent it is called
   for and ignores other agents.
 - **`human_input=True` is a review, not an approval.** After `Final Answer` the
-  executor calls `_ask_human_input(answer)` (`input()`) and re-runs the loop with the
-  feedback until the person sends an empty line. The example rebinds that method on
-  the executor CrewAI builds per task to a free-text `question` card
-  (`ReportAgent.create_agent_executor`); it is off by default because the fixtures
-  do not script a review card.
+  executor asks for feedback with `input()` and re-runs the loop with it until the
+  person sends an empty line. Since crewai 1.15 that prompt is a
+  `HumanInputProvider` set per thread with
+  `crewai.core.providers.human_input.set_provider` (the example's
+  `CardHumanInputProvider` asks a free-text `question` card wherever the default
+  would prompt, installed around `kickoff()` by `review_seam()`); on 1.6 to 1.14 it
+  is the `_ask_human_input` method of the per-task `CrewAgentExecutor`, which
+  `ReportAgent.create_agent_executor` rebinds. Both are served; the review is off
+  by default because the fixtures do not script a review card.
 - **Refusal is `result_as_answer=True`** on a `refuse` tool: CrewAI makes the tool's
   output the final answer without another model turn, so refusing ends the run.
 - **Quirks a model-facing adapter must tolerate.** Every third tool result in a
