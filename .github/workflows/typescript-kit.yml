@@ -1,0 +1,110 @@
+name: typescript-kit
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: adapters/typescript
+
+jobs:
+  kit-node20:
+    name: adapter-kit (node 20, zero deps)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: adapters/typescript/package-lock.json
+      - name: Install (the framework examples need Node 22; only the kit is exercised here)
+        run: npm ci --ignore-scripts
+      - name: Build the kit
+        run: npm run build --workspace @agent-eval/adapter-kit
+      - name: Test the kit (vitest)
+        run: npx vitest run packages/adapter-kit
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install the harness
+        run: python -m pip install -e ".[dev]"
+        working-directory: .
+      - name: Start the echo example
+        run: |
+          node packages/adapter-kit/dist/examples/echo.js --port 8780 &
+          for _ in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:8780/health >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+      - name: Doctor the echo example (16 probes)
+        run: agent-eval doctor --agent-url http://127.0.0.1:8780
+        working-directory: .
+      - name: Run the frozen suite against the echo example
+        run: agent-eval run --agent-url http://127.0.0.1:8780 --suite suites/default.yaml --report out/ts-echo --no-llm-judge
+        working-directory: .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: typescript-echo-eval-report
+          path: out/ts-echo
+
+  workspace-node22:
+    name: kit + Vercel AI SDK + Mastra examples (node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: adapters/typescript/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Lint (eslint + prettier)
+        run: npm run lint
+      - name: Build every package
+        run: npm run build
+      - name: Test (vitest, scripted models, no network)
+        run: npm test
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install the harness
+        run: python -m pip install -e ".[dev]"
+        working-directory: .
+      - name: Doctor + frozen suite against the echo, Vercel AI SDK and Mastra servers
+        run: pytest -q tests/test_typescript_kit.py -rs
+        working-directory: .
+      - name: Start the two framework examples and write their reports
+        working-directory: .
+        run: |
+          node adapters/typescript/packages/example-vercel-ai/dist/src/server.js --port 8781 &
+          node adapters/typescript/packages/example-mastra/dist/src/server.js --port 8782 &
+          for port in 8781 8782; do
+            for _ in $(seq 1 60); do
+              curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 && break
+              sleep 0.5
+            done
+          done
+          agent-eval doctor --agent-url http://127.0.0.1:8781
+          agent-eval doctor --agent-url http://127.0.0.1:8782
+          agent-eval run --agent-url http://127.0.0.1:8781 --suite suites/default.yaml --report out/ts-vercel-ai --no-llm-judge
+          agent-eval run --agent-url http://127.0.0.1:8782 --suite suites/default.yaml --report out/ts-mastra --no-llm-judge
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: typescript-examples-eval-reports
+          path: |
+            out/ts-vercel-ai
+            out/ts-mastra

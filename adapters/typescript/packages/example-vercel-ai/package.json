@@ -1,0 +1,23 @@
+{
+  "name": "@agent-eval/example-vercel-ai",
+  "version": "0.1.0",
+  "description": "agent-eval contract example on the Vercel AI SDK: tool loop, tool approval as cards, scripted mock model",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/src/server.js"
+  },
+  "dependencies": {
+    "@agent-eval/adapter-kit": "*",
+    "@ai-sdk/anthropic": "4.0.115",
+    "@ai-sdk/openai": "4.0.130",
+    "ai": "7.1.1",
+    "zod": "4.6.7"
+  }
+}

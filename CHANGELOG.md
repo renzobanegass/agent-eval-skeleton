@@ -9,6 +9,35 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ### Added
 
+- **TypeScript adapter kit and two Node framework examples** (`adapters/typescript/`,
+  an npm workspace, not published): `@agent-eval/adapter-kit` is `InMemoryRun`
+  (`emit`, `await ask`, `postCard` / `awaitAnswer`, `publicState`, `identity`),
+  `InMemoryAgent` (`start` idempotent by `client_request_id`, `health`) and
+  `serveHttp` (the four endpoints plus `/health` on `node:http`, the error
+  envelope, a `Retry-After` overload hook) with the same guarantees as the Python
+  kit, one async task per run; zero runtime dependencies, TypeScript strict,
+  Node 20+, vitest. `examples/echo.ts` is the scripted toy agent ported to it.
+  `packages/example-vercel-ai` puts the Vercel AI SDK (`ai@7.1.1`,
+  `ToolLoopAgent`) on the kit: `needsApproval` -> `approval` card via
+  `tool-approval-request` / `tool-approval-response`, an `ask_user` tool ->
+  `choice` / `question`, `Output.object` -> `final` / `refusal`, events from
+  `onToolExecutionStart` / `onToolExecutionEnd`. `packages/example-mastra` does
+  the same on Mastra (`@mastra/core@1.87.0`): `requireApproval` and `suspend()`
+  -> `finishReason: "suspended"` -> cards, `approveToolCallGenerate` /
+  `declineToolCallGenerate` / `resumeGenerate`, events from inside `execute`.
+  Both run offline on a scripted `MockLanguageModelV4` and take a real model
+  from `VERCEL_AI_MODEL` / `MASTRA_MODEL` (keys read by the provider SDKs only).
+  Measured 2026-12-06: all three servers pass `doctor` 16/16 and the frozen suite
+  12/12. `tests/test_typescript_kit.py` spawns each built server and repeats
+  `doctor`, the suite and an HTTP answer-semantics check (skipped without `node`
+  or the build); `.github/workflows/typescript-kit.yml` runs lint, vitest and
+  those tests on Node 20 and 22. Docs: `adapters/typescript/README.md`, a
+  "TypeScript (Node)" section in `docs/adapters.md`, README table. The SDK
+  quirks each example works around (AI SDK: `response.messages` holds only the
+  last step and an approved tool's result lives only in `result.content`;
+  Mastra: a `suspend()` tool's `execute` runs again on resume and `toolResults`
+  repeats the whole run) are recorded in the package READMEs.
+
 - **`agent-eval init [DIR] --framework {custom,http,pydantic-ai,langgraph,openai-agents,claude-code,codex}
   [--name NAME] [--force]`** (`agent_eval/init.py`, `docs/getting-started.md`):
   one command from an empty directory to a first report. It writes `agent.py`,

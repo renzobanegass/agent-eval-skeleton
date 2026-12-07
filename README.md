@@ -250,6 +250,20 @@ This is a sketch; `examples/toy_agent/agent.py` and the Pydantic AI, LangGraph a
 OpenAI Agents SDK examples are the tested versions, all built on the kit. [docs/adapters.md](docs/adapters.md) walks through the
 framework examples and has a sketch for non-Python agents, labelled as untested.
 
+The same kit exists for Node: [`adapters/typescript/`](adapters/typescript/README.md)
+is an npm workspace (not published yet) with `@agent-eval/adapter-kit`
+(`InMemoryRun`, `InMemoryAgent`, `serveHttp`; TypeScript strict, zero runtime
+dependencies, Node 20+, `await this.ask(...)` instead of a blocking call) and
+two framework examples on it, measured against the scripted models on 2026-12-06:
+
+| package | framework | approval seam -> card | doctor | suite |
+|---|---|---|---|---|
+| `packages/adapter-kit` (`examples/echo.ts`) | none, scripted reference server | `ask('approval', ...)` | 16/16 | 12/12 |
+| `packages/example-vercel-ai` | Vercel AI SDK `ai@7.1.1`, `ToolLoopAgent` | `tool({ needsApproval: true })` -> `tool-approval-request` -> `tool-approval-response` | 16/16 | 12/12 |
+| `packages/example-mastra` | Mastra `@mastra/core@1.87.0` | `createTool({ requireApproval: true })` and `suspend()` -> `finishReason: "suspended"` -> `approveToolCallGenerate` / `resumeGenerate` | 16/16 | 12/12 |
+
+`tests/test_typescript_kit.py` and `typescript-kit.yml` repeat those runs in CI.
+
 ## Fixtures
 
 One YAML file per behaviour. Adapted from the shipped
@@ -525,7 +539,9 @@ the fixtures, starts the toy agent, runs `doctor`, runs the suite into
 `out/` as an artifact, and finally proves that `TOY_AGENT_BUG=unavailable_as_empty`
 makes the suite exit non-zero. `pydantic-ai-example.yml`, `langgraph-example.yml` and
 `openai-agents-example.yml` run each framework example's tests, `doctor` and the suite
-against it on its scripted model. No secrets are required by any of them. To evaluate
+against it on its scripted model; `typescript-kit.yml` builds the TypeScript workspace
+(Node 20 for the kit, Node 22 for the examples), runs vitest, then `doctor` and the
+suite against the echo, Vercel AI SDK and Mastra servers. No secrets are required by any of them. To evaluate
 your own agent, replace the "Start the toy agent" step with
 whatever boots your service (or switch to `--agent module:attr`), regenerate
 the baseline, and keep the rest.

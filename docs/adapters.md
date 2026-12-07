@@ -14,7 +14,9 @@ This page explains what that adapter does and why.
 
 Status of the code on this page: the toy agent, the Pydantic AI example, the
 LangGraph example and the OpenAI Agents SDK example in `examples/` are built on
-the kit and are tested in CI. The custom-loop section is an **untested sketch**: it
+the kit and are tested in CI, and so are the TypeScript kit and its Vercel AI
+SDK and Mastra examples in `adapters/typescript/` ([TypeScript](#typescript-node)).
+The custom-loop section is an **untested sketch**: it
 shows where the seams are, against framework APIs as documented at the time of
 writing, and will need adjusting to your versions. Run `agent-eval doctor`
 against whatever you build; it probes exactly the things adapters get wrong.
@@ -313,10 +315,76 @@ side effect to a temporary workspace, and ship offline scripted stand-ins and
 their own fixtures; see [examples/oss/README.md](../examples/oss/README.md) for
 what each supports and what still needs a real key.
 
+## TypeScript (Node)
+
+`adapters/typescript/` is the same kit for Node, as an npm workspace (not
+published yet; TypeScript strict, zero runtime dependencies, Node >= 20):
+`@agent-eval/adapter-kit` with `InMemoryRun`, `InMemoryAgent` and `serveHttp`,
+the same names and the same guarantees as the Python kit. One async task per
+run instead of one thread: `await this.ask(kind, prompt, options)` parks a
+promise that `POST .../cards/{id}` resolves, so the router keeps serving polls
+while the agent waits. `emit`, `postCard` / `awaitAnswer`, `publicState`,
+`identity`, the answer semantics (`accepted` / `already_answered` / 409 / 422 /
+404), the status enum, the `terminal` flag and `client_request_id` idempotency
+behave exactly as above. [adapters/typescript/README.md](../adapters/typescript/README.md)
+has the thirty-line version and the kit README the API.
+
+```ts
+// adapters/typescript/packages/adapter-kit/examples/echo.ts, trimmed
+class EchoRun extends InMemoryRun {
+  async run(): Promise<void> {
+    this.emit('tool_call', { name: 'fetch_metrics', args: { period } });
+    this.emit('tool_result', { name: 'fetch_metrics', status: 'ok', output: metrics });
+    const verdict = await this.ask('approval', `Publish report ${reportId}?`, ['approve', 'reject']);
+    if (verdict !== 'approve') return void this.emit('final', { text: `Report ${reportId} was not published.` });
+    this.publicState['published_count'] = 1;
+    this.emit('final', { text: `Published ${reportId} (audience: internal).` });
+  }
+}
+const agent = new InMemoryAgent((task, context) => new EchoRun(task, context), { identity: { name: 'ts-echo-agent', version: '0.1' } });
+await serveHttp(agent, { port: 8780 });
+```
+
+Two framework examples sit on it, each with a scripted `MockLanguageModelV4`
+from `ai/test` so the shipped suite runs offline, and a real model one
+environment variable away (`VERCEL_AI_MODEL` / `MASTRA_MODEL`; keys are read
+by the provider SDKs only):
+
+- **Vercel AI SDK** (`packages/example-vercel-ai`, `ai@7.1.1`): a `ToolLoopAgent`
+  whose `publish_report` tool has `needsApproval: true`. `generate()` stops with
+  a `tool-approval-request` in `result.content`; that is the `approval` card, and
+  the answer goes back as a `{role: "tool", content: [{type: "tool-approval-response",
+  approvalId, approved}]}` message on the next `generate()`. `ask_user` is a
+  plain tool whose `execute` awaits `run.ask(...)` (`choice` / `question`),
+  `Output.object({kind, text})` is the `final` / `refusal`, and `tool_call` /
+  `tool_result` come from `onToolExecutionStart` / `onToolExecutionEnd`. Two
+  things the example settles: `result.response.messages` holds only the last
+  step, so the run carries `steps.flatMap(s => s.response.messages)`; and an
+  approved tool's result lives only in `result.content`, so it is re-inserted as
+  a tool message or a second approval round fails with `AI_MissingToolResultsError`.
+- **Mastra** (`packages/example-mastra`, `@mastra/core@1.87.0`): one `Agent`
+  for the process, tools reaching their run through a `RequestContext` carrying
+  the run id. `createTool({ requireApproval: true })` makes `generate()` return
+  `finishReason: "suspended"` with `suspendPayload.{toolCallId, toolName, args}`
+  before `execute` runs (the `approval` card; `approveToolCallGenerate` /
+  `declineToolCallGenerate` continue), and `ask_user` calls
+  `context.agent.suspend({prompt, options?})` (the `choice` / `question` card;
+  `resumeGenerate({answer}, {runId})` continues and re-invokes `execute` with
+  `context.agent.resumeData`). Events are emitted from inside `execute`, because
+  `toolResults` after a resume repeats the whole run. Approval and suspension
+  need snapshot storage: the agent is registered on a `Mastra` instance with the
+  `InMemoryStore`.
+
+Measured on 2026-12-06 with the scripted models: the echo example and both
+framework examples pass `doctor` 16/16 and the twelve-fixture suite 12/12
+(`tests/test_typescript_kit.py`, `.github/workflows/typescript-kit.yml`); the
+per-fixture tables and the SDK quirks are in each package README. Nothing has
+been run against a live model yet.
+
 ## Non-Python agents
 
-Implement the contract directly; it is small on purpose. The checklist, in the
-order `doctor` probes it:
+If your agent is TypeScript, use the kit above. Otherwise implement the contract
+directly; it is small on purpose. The checklist, in the order `doctor` probes it:
 
 1. `GET /health` returning `{"ok": true, "protocol": "agent-eval/1"}` (optional
    but it makes "down" vs "wrong" distinguishable).
