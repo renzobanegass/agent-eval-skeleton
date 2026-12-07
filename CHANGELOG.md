@@ -9,6 +9,48 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ### Added
 
+- **A reusable GitHub Action** (`action.yml` at the repository root, so
+  `uses: renzobanegass/agent-eval-skeleton@v0.6.0` works from any repository):
+  a composite action that installs the harness at the used ref (`pip install
+  <action path>`; `install: agent-eval-skeleton==X` for a wheel), runs `doctor`
+  when `agent-url` is given, runs the suite without ever failing at that step,
+  compares with a committed `baseline` report when one is given, upserts one
+  pull-request comment found by the hidden marker `<!-- agent-eval -->`
+  (`actions/github-script`, SHA-pinned; a warning instead of a failure when the
+  event is not a pull request or the token lacks `pull-requests: write`), writes
+  the same Markdown to the job summary, uploads `report-dir` as an artifact and
+  fails the job according to `fail-on-regression` / `strict` / the run's exit
+  code. Inputs: `agent` or `agent-url`, `suite`, `fixtures`, `baseline`,
+  `judge`, `judge-key-env`, `repeat`, `strict`, `timeout`, `report-dir`,
+  `python-version`, `install`, `comment`, `fail-on-regression`, `artifact`,
+  `artifact-name`, `working-directory`. Outputs: `exit-code`, `summary`,
+  `report-json`, `report-md`, `regressions`. Documented in
+  `docs/github-action.md`; dogfooded by `.github/workflows/action-selftest.yml`
+  (`uses: ./` against the toy agent and `baseline/report.json`, with a job
+  that turns `TOY_AGENT_BUG=retry_duplicates` on under
+  `fail-on-regression: false` and asserts `regressions` names the fixtures,
+  and one over `agent-url`). `tests/test_action.py` runs every `run:` step of
+  `action.yml` locally with `bash` under the runner's environment variables.
+- **The pull-request comment as a CLI feature** (`agent_eval.comment`):
+  `agent-eval compare BASELINE CURRENT --markdown [--out FILE] [--link URL]
+  [--strict]` renders the verdict, a per-fixture table with baseline and current
+  statuses and a `Change` column (`regression`, `improvement`, `changed`, `new`,
+  `new (regression)`, `removed`; `Δ pass rate (95%)` when both reports repeated),
+  the failing checks and a footer with the link; `--json` prints `{regressed,
+  regressions, identity_conflicts, summary, markdown, exit_code}`. With either
+  flag an identity mismatch is rendered inside the output and still exits 2.
+  `agent-eval run ... --summary-md FILE [--link URL]` writes the baseline-less
+  comment after a run, and `run --json` gains `summary_line` and `summary_md`.
+  `agent_eval.comment.regressed_fixtures` is now the one definition of a
+  regression that `compare_reports` and the action share;
+  `agent_eval.report.fixture_notes` (formerly private) feeds the comment's
+  failing-checks lines. Tests: `tests/test_comment.py`.
+- `agent-eval init` scaffolds the workflow in the `uses:` form, pinned to the
+  tag of the installed version (`renzobanegass/agent-eval-skeleton@v<version>`),
+  with `permissions: pull-requests: write` for the comment and the manual
+  `validate` / `doctor` / `run` / `compare --markdown` commands kept in a
+  comment; the `http` template keeps its "Start the agent" step. `AGENT_EVAL.md`
+  describes the new workflow.
 - **OpenAI-compatible model judges** (`agent_eval.judge.OpenAICompatibleJudge`):
   the same closed question, system prompt and `{"answer", "evidence"}` parsing
   as the other model judges, sent as `POST {base_url}/chat/completions` with

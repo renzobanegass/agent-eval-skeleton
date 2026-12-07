@@ -438,6 +438,41 @@ turn a regression green: `agent-eval suite freeze --fixtures fixtures/ --out
 suites/default.yaml`, then `run --suite suites/default.yaml` refuses a fixture
 whose content changed without a `version` bump.
 
+`compare ... --markdown` renders the same diff as a pull-request comment (the
+verdict, every fixture with its baseline and current status, the failing
+checks), `--json` prints `{regressed, regressions, identity_conflicts,
+summary, exit_code}` for scripts, and `run ... --summary-md FILE` writes the
+baseline-less version of that comment after a run. That Markdown is what the
+GitHub Action posts.
+
+## Use it as a GitHub Action
+
+The repository root is a composite action, so any repository can gate its
+agent and get the delta on the pull request with one step:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write   # for the comment
+
+steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  - uses: renzobanegass/agent-eval-skeleton@v0.6.0
+    with:
+      agent: agent:agent              # or agent-url: http://127.0.0.1:8765 (runs `doctor` first)
+      suite: suites/default.yaml
+      baseline: baseline/report.json  # optional: gate on regressions instead of on failures
+```
+
+It installs the harness at that tag, runs the suite with the rubric judge,
+compares it with the baseline, upserts one comment marked `<!-- agent-eval -->`
+on the pull request (updated on every push, never a second one), writes the same
+Markdown to the job summary, uploads the report directory as an artifact and
+fails the job on a regression. Outputs `exit-code`, `summary`, `report-json`,
+`report-md` and `regressions` let a workflow decide for itself with
+`fail-on-regression: false`. `agent-eval init` scaffolds this workflow. Every
+input, the exact comment and what fails the job: [docs/github-action.md](docs/github-action.md).
+
 ## A real framework: the Pydantic AI example
 
 `examples/pydantic_ai_agent/` implements the contract on
@@ -587,11 +622,12 @@ agent-eval init      [DIR] --framework custom|http|pydantic-ai|langgraph|openai-
                      [--name NAME] [--pack DOMAIN|DIR] [--force]
 agent-eval run       --agent-url URL | --agent MODULE:ATTR  [--fixtures DIR] [--report DIR] [--timeout S]
                      [--repeat N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
-                     [--json] [--redact-tool-output]
+                     [--json] [--redact-tool-output] [--summary-md FILE [--link URL]]
                      [--judge auto|none|api|claude-code|codex|claude-agent-sdk | --judge-cmd "CMD ARGS"]
 agent-eval doctor    --agent-url URL | --agent MODULE:ATTR  [--header "Name: value"]...
 agent-eval validate  [--fixtures DIR] [--suite FILE]
-agent-eval compare   BASELINE CURRENT [--allow-identity-change]
+agent-eval compare   BASELINE CURRENT [--allow-identity-change] [--markdown [--out FILE] [--link URL]]
+                     [--strict] [--json]
 agent-eval suite freeze [--fixtures DIR] [--out FILE] [--name NAME]
 agent-eval list      [--fixtures DIR | --suite FILE]
 agent-eval calibrate prepare REPORT_DIR [--fixtures DIR | --suite FILE] [--out pack.jsonl] [--seed N] [--limit N]
@@ -610,7 +646,11 @@ before they are written (credential shapes and canaries become
 the fixtures, starts the toy agent, runs `doctor`, runs the suite into
 `out/healthy`, gates it with `compare` against `baseline/report.json`, uploads
 `out/` as an artifact, and finally proves that `TOY_AGENT_BUG=unavailable_as_empty`
-makes the suite exit non-zero. `pydantic-ai-example.yml`, `langgraph-example.yml`,
+makes the suite exit non-zero. `action-selftest.yml` dogfoods the composite
+action (`uses: ./`): the healthy toy agent passes the gate and comments on the
+pull request, the `retry_duplicates` bug is surfaced through the `regressions`
+output with `fail-on-regression: false`, and the `agent-url` path runs `doctor`
+first. `pydantic-ai-example.yml`, `langgraph-example.yml`,
 `openai-agents-example.yml`, `crewai-example.yml` and `claude-agent-sdk-example.yml` run each
 framework example's tests, `doctor` and the suite against it on its scripted model (a fake
 `claude` for the SDK one); `typescript-kit.yml` builds the TypeScript workspace

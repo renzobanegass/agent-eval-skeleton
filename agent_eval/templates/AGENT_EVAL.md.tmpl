@@ -23,9 +23,11 @@ agent-eval compare out/baseline/report.json out/current/report.json
 - __FIXTURES_NOTE__
 - `suites/default.yaml`: the fixtures pinned by version and sha256. After adding or editing a
   fixture (bump its `version`), re-freeze: `agent-eval suite freeze --fixtures fixtures --out suites/default.yaml`.
-- `.github/workflows/agent-eval.yml`: validate, doctor and run on every push with the rubric judge;
-  uploads the report. Switch `--judge none` to `--judge claude-code` or `--judge codex` locally to
-  add the model judge on your subscription login.
+- `.github/workflows/agent-eval.yml`: `uses: __ACTION_REF__` on every push and pull request: runs
+  the suite with the rubric judge, posts one comment on the pull request with the per-fixture
+  result, uploads the report. Add `baseline: baseline/report.json` once you commit a report to
+  gate on regressions instead of on failures. Locally, `--judge claude-code` or `--judge codex`
+  adds the model judge on your subscription login.
 
 ## Next
 

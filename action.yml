@@ -1,0 +1,349 @@
+# agent-eval-skeleton as a GitHub Action: run a suite against your agent, gate on a committed
+# baseline and post the delta as one pull-request comment. Documentation: docs/github-action.md.
+#
+#   - uses: renzobanegass/agent-eval-skeleton@v0.6.0
+#     with:
+#       agent: agent:agent              # or agent-url: http://127.0.0.1:8765
+#       suite: suites/default.yaml
+#       baseline: baseline/report.json  # optional; without it the gate is `run`'s own exit code
+#
+# Every `run:` step below is also executed locally by tests/test_action.py with the same
+# environment variables GitHub sets, so the shell stays as thin as the CLI allows.
+name: agent-eval
+description: >-
+  Black-box evals for LLM agents: run an agent-eval-skeleton suite, compare it with a committed
+  baseline report and post the per-fixture delta as a single pull-request comment.
+author: renzobanegass
+branding:
+  icon: check-square
+  color: green
+
+inputs:
+  agent:
+    description: >-
+      In-process agent as `module:object` (an object implementing Agent, or a zero-arg factory),
+      importable from `working-directory`. Set this or `agent-url`.
+    required: false
+    default: ""
+  agent-url:
+    description: Base URL of an agent speaking the HTTP contract (started by an earlier step). Runs `doctor` first.
+    required: false
+    default: ""
+  suite:
+    description: Suite manifest written by `agent-eval suite freeze`. Ignored when `fixtures` is set.
+    required: false
+    default: suites/default.yaml
+  fixtures:
+    description: Directory of YAML fixtures, as an alternative to `suite`.
+    required: false
+    default: ""
+  baseline:
+    description: >-
+      A committed report.json to compare with. When set, the gate is `compare` (a regression fails
+      the job, a fixture already failing in the baseline does not); when empty, the gate is `run`'s
+      exit code.
+    required: false
+    default: ""
+  judge:
+    description: >-
+      Model judge for `judge.question`: `none` (rubric only, the gate), `api`, `openai`, `groq`,
+      `gemini`, `openrouter`, `ollama`, `claude-code`, `codex`, `claude-agent-sdk`, `auto`.
+      Export the provider's key in the step's `env`.
+    required: false
+    default: none
+  judge-key-env:
+    description: Name of the environment variable holding the judge's bearer key (`--judge-key-env`).
+    required: false
+    default: ""
+  repeat:
+    description: Run each fixture N times (`--repeat`).
+    required: false
+    default: "1"
+  strict:
+    description: Count `partial` as failing (`--strict`), in the run's exit code and in the comment.
+    required: false
+    default: "false"
+  timeout:
+    description: Seconds to wait per run (`--timeout`).
+    required: false
+    default: "30"
+  report-dir:
+    description: Where report.json, report.md and the transcripts are written, relative to `working-directory`.
+    required: false
+    default: agent-eval-out
+  python-version:
+    description: Python for `actions/setup-python`. An empty string skips setup-python and uses the `python` on PATH.
+    required: false
+    default: "3.12"
+  install:
+    description: >-
+      pip requirement(s) that install the harness instead of this action's own checkout (the
+      default, `pip install <action path>`, pins the harness to the ref you `uses:`). Example:
+      `agent-eval-skeleton==0.6.0`.
+    required: false
+    default: ""
+  comment:
+    description: >-
+      Post (or update) the one pull-request comment marked `<!-- agent-eval -->`. Needs the
+      `pull-requests: write` permission.
+    required: false
+    default: "true"
+  fail-on-regression:
+    description: >-
+      Fail the job on a regression (with `baseline`) or on a failing fixture (without). `false`
+      never fails the job because of fixture results; read the outputs instead. A usage error
+      (`run` or `compare` exiting 2) fails the job either way.
+    required: false
+    default: "true"
+  artifact:
+    description: Upload `report-dir` as a workflow artifact.
+    required: false
+    default: "true"
+  artifact-name:
+    description: Name of that artifact. Make it unique when a workflow uses this action more than once.
+    required: false
+    default: agent-eval-report
+  working-directory:
+    description: Where the commands run; `suite`, `fixtures`, `baseline` and `report-dir` are relative to it.
+    required: false
+    default: "."
+
+outputs:
+  exit-code:
+    description: "`agent-eval run`'s exit code: 0 every fixture passed, 1 a fixture failed, 2 usage or fixture error."
+    value: ${{ steps.run.outputs.exit-code }}
+  summary:
+    description: One line with the fixture counts per status.
+    value: ${{ steps.collect.outputs.summary }}
+  report-json:
+    description: Path of report.json, relative to the workspace.
+    value: ${{ steps.collect.outputs.report-json }}
+  report-md:
+    description: Path of report.md, relative to the workspace.
+    value: ${{ steps.collect.outputs.report-md }}
+  regressions:
+    description: Comma-separated ids of the fixtures that regressed against `baseline` (empty when none, or without a baseline).
+    value: ${{ steps.collect.outputs.regressions }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      if: inputs.python-version != ''
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install agent-eval-skeleton
+      shell: bash
+      env:
+        INSTALL: ${{ inputs.install }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ -n "$INSTALL" ]; then
+          # shellcheck disable=SC2086 # several requirements are allowed
+          python -m pip install --quiet $INSTALL
+        else
+          python -m pip install --quiet "$ACTION_PATH"
+        fi
+        python -m agent_eval --help > /dev/null
+
+    - name: Doctor (does the service speak the contract?)
+      if: inputs.agent-url != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        AGENT_URL: ${{ inputs.agent-url }}
+        TIMEOUT: ${{ inputs.timeout }}
+      run: python -m agent_eval doctor --agent-url "$AGENT_URL" --timeout "$TIMEOUT"
+
+    - name: Run the suite
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        AGENT: ${{ inputs.agent }}
+        AGENT_URL: ${{ inputs.agent-url }}
+        SUITE: ${{ inputs.suite }}
+        FIXTURES: ${{ inputs.fixtures }}
+        JUDGE: ${{ inputs.judge }}
+        JUDGE_KEY_ENV: ${{ inputs.judge-key-env }}
+        REPEAT: ${{ inputs.repeat }}
+        STRICT: ${{ inputs.strict }}
+        TIMEOUT: ${{ inputs.timeout }}
+        REPORT_DIR: ${{ inputs.report-dir }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -uo pipefail
+        tmp="$RUNNER_TEMP/agent-eval"
+        mkdir -p "$tmp"
+        rm -f "$tmp/run.json" "$tmp/compare.json" "$tmp/comment.md"
+        args=(run --report "$REPORT_DIR" --judge "$JUDGE" --repeat "$REPEAT" --timeout "$TIMEOUT")
+        args+=(--json --summary-md "$tmp/comment.md" --link "$RUN_URL")
+        if [ -n "$AGENT_URL" ]; then
+          args+=(--agent-url "$AGENT_URL")
+        elif [ -n "$AGENT" ]; then
+          args+=(--agent "$AGENT")
+        else
+          echo "::error::set the 'agent' (module:object) or the 'agent-url' input"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ -n "$FIXTURES" ]; then
+          args+=(--fixtures "$FIXTURES")
+        else
+          args+=(--suite "$SUITE")
+        fi
+        if [ "$STRICT" = "true" ]; then
+          args+=(--strict)
+        fi
+        if [ -n "$JUDGE_KEY_ENV" ]; then
+          args+=(--judge-key-env "$JUDGE_KEY_ENV")
+        fi
+        echo "agent-eval ${args[*]}"
+        python -m agent_eval "${args[@]}" > "$tmp/run.json"
+        code=$?
+        cat "$tmp/run.json"
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ "$code" -ge 2 ]; then
+          echo "::error::agent-eval run exited $code (usage, fixture or suite error); the job fails at the gate step"
+        fi
+
+    - name: Compare with the baseline
+      id: compare
+      if: inputs.baseline != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASELINE: ${{ inputs.baseline }}
+        STRICT: ${{ inputs.strict }}
+        REPORT_DIR: ${{ inputs.report-dir }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -uo pipefail
+        tmp="$RUNNER_TEMP/agent-eval"
+        if [ ! -f "$REPORT_DIR/report.json" ]; then
+          echo "no $REPORT_DIR/report.json to compare (the run did not finish)"
+          echo "exit-code=skipped" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        args=(compare "$BASELINE" "$REPORT_DIR/report.json" --markdown --out "$tmp/comment.md" --link "$RUN_URL" --json)
+        if [ "$STRICT" = "true" ]; then
+          args+=(--strict)
+        fi
+        python -m agent_eval "${args[@]}" > "$tmp/compare.json"
+        code=$?
+        cat "$tmp/compare.json"
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ "$code" -ge 2 ]; then
+          echo "::error::agent-eval compare exited $code (unreadable baseline or identity mismatch); the job fails at the gate step"
+        fi
+
+    - name: Collect outputs and the step summary
+      id: collect
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        REPORT_DIR: ${{ inputs.report-dir }}
+      run: |
+        set -euo pipefail
+        tmp="$RUNNER_TEMP/agent-eval"
+        report="$WORKING_DIRECTORY/$REPORT_DIR"
+        report="${report#./}"
+        {
+          echo "report-json=$report/report.json"
+          echo "report-md=$report/report.md"
+          python - "$tmp" <<'PY'
+        import json, pathlib, sys
+        tmp = pathlib.Path(sys.argv[1])
+        def load(name):
+            try:
+                return json.loads((tmp / name).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return {}
+        run, cmp = load("run.json"), load("compare.json")
+        summary = cmp.get("summary") or run.get("summary_line") or "agent-eval run wrote no report (see the run step)"
+        print("summary=" + " ".join(str(summary).split()))
+        print("regressions=" + ",".join(cmp.get("regressions") or []))
+        PY
+        } >> "$GITHUB_OUTPUT"
+        if [ -f "$tmp/comment.md" ]; then
+          cat "$tmp/comment.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        COMMENT_PATH: ${{ runner.temp }}/agent-eval/comment.md
+      with:
+        script: |
+          const fs = require('fs');
+          const marker = '<!-- agent-eval -->';
+          const path = process.env.COMMENT_PATH;
+          if (!fs.existsSync(path)) {
+            core.warning('agent-eval wrote no comment: the run did not produce a report (see the run step)');
+            return;
+          }
+          const body = fs.readFileSync(path, 'utf8');
+          const { owner, repo } = context.repo;
+          const issue_number = context.issue.number;
+          try {
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const mine = comments.find((c) => typeof c.body === 'string' && c.body.includes(marker));
+            if (mine) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+              core.info(`updated the agent-eval comment ${mine.id} on #${issue_number}`);
+            } else {
+              const { data } = await github.rest.issues.createComment({ owner, repo, issue_number, body });
+              core.info(`created the agent-eval comment ${data.id} on #${issue_number}`);
+            }
+          } catch (error) {
+            if (error.status === 401 || error.status === 403 || error.status === 404) {
+              core.warning(`could not comment on #${issue_number} (HTTP ${error.status}): the token lacks 'pull-requests: write' (a fork's GITHUB_TOKEN is read-only). The same Markdown is in the step summary.`);
+              return;
+            }
+            throw error;
+          }
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: always() && inputs.artifact == 'true'
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.working-directory }}/${{ inputs.report-dir }}
+        if-no-files-found: warn
+
+    - name: Gate
+      shell: bash
+      env:
+        RUN_CODE: ${{ steps.run.outputs.exit-code }}
+        COMPARE_CODE: ${{ steps.compare.outputs.exit-code }}
+        REGRESSIONS: ${{ steps.collect.outputs.regressions }}
+        BASELINE: ${{ inputs.baseline }}
+        FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+      run: |
+        set -uo pipefail
+        if [ -z "$RUN_CODE" ] || [ "$RUN_CODE" -ge 2 ]; then
+          echo "::error::agent-eval run failed (exit ${RUN_CODE:-none}); see the 'Run the suite' step"
+          exit 2
+        fi
+        if [ -n "$BASELINE" ] && [ "$COMPARE_CODE" != "0" ] && [ "$COMPARE_CODE" != "1" ]; then
+          echo "::error::agent-eval compare failed (exit ${COMPARE_CODE:-none}); see the 'Compare with the baseline' step"
+          exit 2
+        fi
+        if [ "$FAIL_ON_REGRESSION" != "true" ]; then
+          echo "fail-on-regression is false: run exited $RUN_CODE, regressions: ${REGRESSIONS:-none}; not failing the job"
+          exit 0
+        fi
+        if [ -n "$BASELINE" ]; then
+          if [ -n "$REGRESSIONS" ]; then
+            echo "::error::regressions against $BASELINE: $REGRESSIONS"
+            exit 1
+          fi
+          echo "no regression against $BASELINE (run exited $RUN_CODE)"
+          exit 0
+        fi
+        if [ "$RUN_CODE" != "0" ]; then
+          echo "::error::agent-eval run exited $RUN_CODE: a fixture failed (no baseline to compare with)"
+        fi
+        exit "$RUN_CODE"

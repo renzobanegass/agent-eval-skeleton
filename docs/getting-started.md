@@ -30,7 +30,7 @@ next: agent-eval doctor --agent agent:agent
 | `agent.py` | your adapter on the kit (`InMemoryRun` / `InMemoryAgent`), importable as `--agent agent:agent`; `python agent.py` serves it over HTTP on port 8765 | fill in the `TODO` markers; keep the rest |
 | `fixtures/first_case.yaml` | one behaviour with every key explained and a `judge.question` | copy it once per behaviour you care about ([writing-fixtures.md](writing-fixtures.md)) |
 | `suites/default.yaml` | the fixtures pinned by `(version, sha256)`, written by the same code as `agent-eval suite freeze` | re-freeze after adding or editing a fixture (bump `version` when its meaning changes) |
-| `.github/workflows/agent-eval.yml` | `validate`, `doctor`, `run --judge none` on every push; uploads `out/` (report.md, report.json, transcripts) | add your agent's dependencies to the install step; keep CI on the rubric judge |
+| `.github/workflows/agent-eval.yml` | `uses: renzobanegass/agent-eval-skeleton@v<version>` on every push and pull request: `doctor` (for a URL), `run --judge none`, one comment on the pull request, `out/` uploaded as an artifact ([github-action.md](github-action.md)); the manual commands stay in a comment | add your agent's dependencies to the install step; add `baseline: baseline/report.json` once you commit a report; keep CI on the rubric judge |
 | `AGENT_EVAL.md` | the three commands to run next: `doctor`, `run`, `compare` | read it, then delete it or keep it as the team's cheat sheet |
 
 `init DIR` writes into `DIR` (created if missing); `--name` sets the agent's
@@ -158,6 +158,7 @@ versions of the same design.
 - Write the second fixture for the behaviour you most fear losing; a refusal
   case is a good one. Doctrine and the full schema: [writing-fixtures.md](writing-fixtures.md).
 - Re-freeze after every fixture change: `agent-eval suite freeze --fixtures fixtures --out suites/default.yaml`.
-- Commit `out/baseline/report.json` as `baseline/report.json` and add
-  `agent-eval compare baseline/report.json out/report.json` to the workflow
-  once the suite is stable.
+- Commit `out/baseline/report.json` as `baseline/report.json` and uncomment
+  `baseline: baseline/report.json` in the workflow once the suite is stable: the
+  action then gates on regressions and comments the per-fixture delta on each
+  pull request ([github-action.md](github-action.md)).

@@ -28,6 +28,13 @@ from agent_eval.calibrate import (
     write_pack,
 )
 from agent_eval.client import HttpAgent
+from agent_eval.comment import (
+    build_comment,
+    by_id,
+    diff_cell,
+    identity_conflicts,
+    regressed_fixtures,
+)
 from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
 from agent_eval.init import FRAMEWORKS, InitError, available_packs, init_project
@@ -35,11 +42,10 @@ from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, select_judge
 from agent_eval.protocol import Agent
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
 from agent_eval.runner import RunOptions, run_suite
-from agent_eval.stats import FEW_TRIALS, format_interval, newcombe_diff
+from agent_eval.stats import FEW_TRIALS
 from agent_eval.suites import freeze, load_suite_fixtures
 
 HEADERS_ENV = "AGENT_EVAL_HEADERS"
-IDENTITY_KEYS = ("name", "version", "build")
 
 
 class CliError(Exception):
@@ -143,6 +149,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="save tool_result outputs as {sha256, bytes} instead of their content",
     )
     run.add_argument("--json", action="store_true", help="print the summary as JSON instead of text")
+    run.add_argument(
+        "--summary-md",
+        type=Path,
+        metavar="FILE",
+        help="also write the run as a pull-request comment in Markdown (what the GitHub Action posts)",
+    )
+    run.add_argument(
+        "--link",
+        metavar="URL",
+        help="where the full report lives (a workflow run, an artifact); needs --summary-md",
+    )
     validate = sub.add_parser("validate", help="parse fixtures (or check a suite) without running anything")
     _add_source(validate)
     compare = sub.add_parser("compare", help="diff two report.json files; exit 1 on any regression")
@@ -152,6 +169,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-identity-change",
         action="store_true",
         help="compare even when the agents' name/version/build differ",
+    )
+    compare.add_argument(
+        "--markdown",
+        action="store_true",
+        help="render a pull-request comment (what the GitHub Action posts) instead of the diff",
+    )
+    compare.add_argument("--out", type=Path, metavar="FILE", help="write the --markdown comment to FILE")
+    compare.add_argument(
+        "--link", metavar="URL", help="where the full report lives, for the comment's footer"
+    )
+    compare.add_argument("--strict", action="store_true", help="count partial as failing in the comment")
+    compare.add_argument(
+        "--json",
+        action="store_true",
+        help="print {regressed, regressions, identity_conflicts, summary, exit_code} as one JSON object",
     )
     doctor = sub.add_parser("doctor", help="probe an agent's conformance to the contract")
     _add_target(doctor)
@@ -307,6 +339,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     """`run`: drive every fixture, write the report, print one line per fixture; exit 0/1."""
     if args.repeat < 1:
         raise CliError("--repeat must be at least 1")
+    if args.link and not args.summary_md:
+        raise CliError("--link needs --summary-md")
     fixtures, suite = load_cases(args)
     agent = build_agent(args)
     choice = "none" if args.no_llm_judge else args.judge
@@ -332,15 +366,22 @@ def cmd_run(args: argparse.Namespace) -> int:
     summary = report["summary"]
     failing = [r.fixture_id for r in results if is_failing(r.status, args.strict)]
     code = 1 if failing else 0
+    if args.summary_md:
+        written = _load_report(args.report / "report.json")  # the redacted record, as a reader would see it
+        markdown, _ = build_comment(written, strict=args.strict, link=args.link)
+        args.summary_md.parent.mkdir(parents=True, exist_ok=True)
+        args.summary_md.write_text(markdown, encoding="utf-8")
     if args.json:
         print(
             json.dumps(
                 {
                     "summary": summary,
+                    "summary_line": summary_line(summary),
                     "fixtures": {r.fixture_id: r.status for r in results},
                     "identity": report["identity"],
                     "suite": suite,
                     "report": str(args.report / "report.md"),
+                    "summary_md": str(args.summary_md) if args.summary_md else None,
                     "exit_code": code,
                 },
                 sort_keys=True,
@@ -418,20 +459,6 @@ def _load_report(path: Path) -> dict[str, Any]:
     return report
 
 
-def _by_id(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {fx["id"]: fx for fx in report["fixtures"]}
-
-
-def identity_conflicts(baseline: dict[str, Any], current: dict[str, Any]) -> list[str]:
-    """name/version/build values that both reports state and that differ."""
-    base, cur = baseline.get("identity") or {}, current.get("identity") or {}
-    return [
-        f"{k}: {base[k]!r} -> {cur[k]!r}"
-        for k in IDENTITY_KEYS
-        if base.get(k) and cur.get(k) and base[k] != cur[k]
-    ]
-
-
 def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[list[str], bool]:
     """Markdown lines describing status changes, and whether any of them is a regression.
 
@@ -441,28 +468,26 @@ def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[
     pass rate comes with a Newcombe 95% interval; it is informational and never
     decides the result.
     """
-    base, cur = _by_id(baseline), _by_id(current)
+    base, cur = by_id(baseline), by_id(current)
     repeats = int(baseline.get("repeat", 1)), int(current.get("repeat", 1))
     with_intervals = min(repeats) >= 2
     lines: list[str] = []
-    regressed = False
+    regressed = bool(regressed_fixtures(baseline, current))
     changed = [fid for fid in sorted(base) if fid in cur and base[fid]["status"] != cur[fid]["status"]]
     if changed:
         head = "| Fixture | Baseline | Current | |" + (" Δ pass rate (95%) |" if with_intervals else "")
         lines += [head, "|---|---|---|---|" + ("---|" if with_intervals else "")]
         for fid in changed:
             regression = base[fid]["status"] == "pass"
-            regressed |= regression
             label = (
                 "regression" if regression else ("improvement" if cur[fid]["status"] == "pass" else "changed")
             )
             row = f"| {fid} | {base[fid]['status']} | {cur[fid]['status']} | {label} |"
             if with_intervals:
-                row += f" {_diff_cell(base[fid], cur[fid])} |"
+                row += f" {diff_cell(base[fid], cur[fid])} |"
             lines.append(row)
     for fid in sorted(set(cur) - set(base)):
         regression = cur[fid]["status"] != "pass"
-        regressed |= regression
         lines.append(f"- new fixture `{fid}`: {cur[fid]['status']}" + (" (regression)" if regression else ""))
     for fid in sorted(set(base) - set(cur)):
         lines.append(f"- removed fixture `{fid}` (was {base[fid]['status']})")
@@ -482,36 +507,63 @@ def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[
     return lines, regressed
 
 
-def _diff_cell(base: dict[str, Any], cur: dict[str, Any]) -> str:
-    try:
-        p1, n1, p2, n2 = int(cur["passes"]), int(cur["attempts"]), int(base["passes"]), int(base["attempts"])
-    except (KeyError, TypeError, ValueError):
-        return "n/a"
-    if not n1 or not n2:
-        return "n/a"
-    diff = p1 / n1 - p2 / n2
-    return f"{diff:+.2f} ({format_interval(newcombe_diff(p1, n1, p2, n2))})"
-
-
 def cmd_compare(args: argparse.Namespace) -> int:
-    """`compare`: diff two report.json files; exit 1 on a regression, 2 on an identity mismatch."""
+    """`compare`: diff two report.json files; exit 1 on a regression, 2 on an identity mismatch.
+
+    `--markdown` renders the pull-request comment instead (to stdout, or to `--out`);
+    `--json` prints the verdict as one object. With either, an identity mismatch
+    is reported inside the output and still exits 2, so a CI step can post it.
+    """
+    if args.json and args.markdown and not args.out:
+        raise CliError("--json and --markdown both print to stdout; pass --out FILE for the Markdown")
+    if args.out and not args.markdown:
+        raise CliError("--out needs --markdown")
     try:
         baseline, current = _load_report(args.baseline), _load_report(args.current)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise CliError(f"report error: {exc}") from exc
     conflicts = identity_conflicts(baseline, current)
-    if conflicts and not args.allow_identity_change:
+    mismatch = bool(conflicts) and not args.allow_identity_change
+    if mismatch and not (args.markdown or args.json):
         raise CliError(
             "identity mismatch: the reports come from different agents ("
             + "; ".join(conflicts)
             + "); pass --allow-identity-change to compare them anyway"
         )
-    if conflicts:
-        print("note: comparing different agents (" + "; ".join(conflicts) + ")")
     lines, regressed = compare_reports(baseline, current)
-    print("\n".join(lines))
-    print("\nRESULT: regression" if regressed else "\nRESULT: no regression")
-    return 1 if regressed else 0
+    regressions = regressed_fixtures(baseline, current)
+    code = 2 if mismatch else (1 if regressed else 0)
+    if args.markdown:
+        markdown, _ = build_comment(
+            current, baseline, strict=args.strict, link=args.link, conflicts=conflicts if mismatch else None
+        )
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(markdown, encoding="utf-8")
+        else:
+            print(markdown, end="")
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "regressed": regressed,
+                    "regressions": regressions,
+                    "identity_conflicts": conflicts,
+                    "summary": summary_line(current["summary"]) if current.get("summary") else None,
+                    "markdown": str(args.out) if args.out else None,
+                    "exit_code": code,
+                },
+                sort_keys=True,
+            )
+        )
+    elif not args.markdown or args.out:
+        if conflicts and not mismatch:
+            print("note: comparing different agents (" + "; ".join(conflicts) + ")")
+        if mismatch:
+            print("identity mismatch: the reports come from different agents (" + "; ".join(conflicts) + ")")
+        print("\n".join(lines))
+        print("\nRESULT: regression" if regressed else "\nRESULT: no regression")
+    return code
 
 
 def cmd_calibrate(args: argparse.Namespace) -> int:

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
+from agent_eval import __version__
 from agent_eval.fixtures import fixture_paths
 from agent_eval.suites import freeze
 
@@ -26,6 +27,7 @@ PACKS_ROOT = Path(__file__).resolve().parents[1] / "packs"
 PACK_WORLD = "world.md"
 DEFAULT_URL = "http://127.0.0.1:8765"
 PACKAGE = "agent-eval-skeleton"
+ACTION_REPO = "renzobanegass/agent-eval-skeleton"  # the composite action at the repository root
 #: The framework extra installed with the package, when the template needs one.
 EXTRAS = {"pydantic-ai": "pydantic", "langgraph": "langgraph", "openai-agents": "openai-agents"}
 #: The adapter template per framework; `http` has none, the user's service already speaks the contract.
@@ -96,6 +98,16 @@ def slug(name: str) -> str:
 def target_for(framework: str) -> str:
     """The `--agent` / `--agent-url` flag the generated commands use."""
     return f"--agent-url {DEFAULT_URL}" if framework == "http" else "--agent agent:agent"
+
+
+def target_input_for(framework: str) -> str:
+    """The same target as a `with:` line of the GitHub Action (`agent-url: URL` or `agent: agent:agent`)."""
+    return f"agent-url: {DEFAULT_URL}" if framework == "http" else "agent: agent:agent"
+
+
+def action_ref() -> str:
+    """`owner/repo@vX.Y.Z`: the action pinned to the tag of this very version."""
+    return f"{ACTION_REPO}@v{__version__}"
 
 
 def install_line(framework: str) -> str:
@@ -198,6 +210,8 @@ def plan(framework: str, name: str, pack: Path | None = None) -> dict[Path, str]
         "AGENT_NAME": name,
         "FRAMEWORK": framework,
         "TARGET": target_for(framework),
+        "TARGET_INPUT": target_input_for(framework),
+        "ACTION_REF": action_ref(),
         "INSTALL": install_line(framework),
         "INSTALL_NOTE": _install_note(framework),
         "ADAPTER_NOTE": _adapter_note(framework),

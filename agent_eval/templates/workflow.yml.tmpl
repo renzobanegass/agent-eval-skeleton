@@ -1,5 +1,17 @@
 # Written by `agent-eval init --framework __FRAMEWORK__`. Runs the frozen suite against the agent
-# on every push with the deterministic rubric judge only, so no secret is needed.
+# on every push and pull request with the deterministic rubric judge only (no secret needed) and
+# posts the result as one comment on the pull request.
+#
+# The `uses: __ACTION_REF__` step is the whole harness: it installs agent-eval-skeleton at that
+# tag, runs the suite, compares it with `baseline` when one is given, comments on the pull request,
+# uploads the report as an artifact and fails the job on a regression. Every input and output:
+# docs/github-action.md in the agent-eval-skeleton repository.
+#
+# The same thing by hand, if you would rather own the steps:
+#   agent-eval validate --suite suites/default.yaml
+#   agent-eval doctor __TARGET__
+#   agent-eval run __TARGET__ --suite suites/default.yaml --judge none --report out
+#   agent-eval compare baseline/report.json out/report.json --markdown   # the comment the action posts
 #
 # Locally you can add the model judge on your own subscription login, no API key:
 #   agent-eval run __TARGET__ --suite suites/default.yaml --judge claude-code --report out/judged
@@ -13,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write # for the comment; drop it and set `comment: false` to only gate
 
 jobs:
   evals:
@@ -23,18 +36,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
-      - name: Install
+          python-version: "3.12" # the action's default; keep them equal so it finds these packages
+      - name: Install the agent's dependencies
         __INSTALL_NOTE__
         run: __INSTALL__
-      - name: Validate the suite (fixture schema and pinned hashes)
-        run: agent-eval validate --suite suites/default.yaml
-      - name: Doctor (does the adapter speak the contract?)
-        run: agent-eval doctor __TARGET__
-      - name: Run the suite with the rubric judge
-        run: agent-eval run __TARGET__ --suite suites/default.yaml --judge none --report out
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+      - uses: __ACTION_REF__
         with:
-          name: agent-eval-report
-          path: out/  # report.md, report.json and one transcript per fixture
+          __TARGET_INPUT__
+          suite: suites/default.yaml
+          judge: none
+          report-dir: out # report.md, report.json and one transcript per fixture, uploaded as an artifact
+          # baseline: baseline/report.json  # commit a report.json to gate on regressions, not on failures

@@ -228,7 +228,8 @@ def _run_lines(run: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _notes(fx: dict[str, Any]) -> list[str]:
+def fixture_notes(fx: dict[str, Any]) -> list[str]:
+    """The short notes of one fixture record: findings, else failed checks, else blockers, plus errors."""
     notes: list[str] = []
     for run in fx["runs"]:
         failed = [
@@ -296,7 +297,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             status += f" ({fx['passes']}/{fx['attempts']}, {format_interval(tuple(fx['wilson_95']))})"
         lines.append(
             f"| {fx['id']} | {status} | {passed}/{len(checks)} | {_tool_calls_cell(fx)} | "
-            f"{'; '.join(_notes(fx))} |"
+            f"{'; '.join(fixture_notes(fx))} |"
         )
     lines += ["", "## Details", ""]
     for fx in report["fixtures"]:

@@ -19,8 +19,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+from agent_eval import __version__
 from agent_eval.cli import main
 from agent_eval.init import (
+    ACTION_REPO,
     AGENT_TEMPLATES,
     FRAMEWORKS,
     InitError,
@@ -73,14 +75,25 @@ def test_every_framework_scaffolds_a_validating_project(tmp_path: Path, capsys, 
     assert (suite.name, suite.version) == ("default", 1)
     assert [f.id for f in fixtures] == ["first-case"] and fixtures[0].judge_question
     assert fixtures[0].behaviour and fixtures[0].expect.outcome == "final"
-    workflow = yaml.safe_load((project / ".github" / "workflows" / "agent-eval.yml").read_text())
-    steps = " ".join(step.get("run", "") for step in workflow["jobs"]["evals"]["steps"])
-    assert f"agent-eval run {target} --suite suites/default.yaml --judge none" in steps
-    assert (
-        "agent-eval validate --suite suites/default.yaml" in steps and f"agent-eval doctor {target}" in steps
-    )
-    assert workflow["jobs"]["evals"]["steps"][-1]["with"]["path"] == "out/"
-    assert "--judge claude-code" in (project / ".github" / "workflows" / "agent-eval.yml").read_text()
+    workflow_text = (project / ".github" / "workflows" / "agent-eval.yml").read_text()
+    workflow = yaml.safe_load(workflow_text)
+    assert workflow["permissions"] == {"contents": "read", "pull-requests": "write"}
+    action = workflow["jobs"]["evals"]["steps"][-1]
+    assert action["uses"] == f"{ACTION_REPO}@v{__version__}"
+    key, value = ("agent-url", "http://127.0.0.1:8765") if framework == "http" else ("agent", "agent:agent")
+    assert action["with"] == {
+        key: value,
+        "suite": "suites/default.yaml",
+        "judge": "none",
+        "report-dir": "out",
+    }
+    for step in workflow["jobs"]["evals"]["steps"]:  # every third-party action is pinned to a commit
+        if "uses" in step and step is not action:
+            assert re.fullmatch(r"actions/[\w-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+    # the manual form stays in a comment, so a team that wants to own the steps can copy it
+    assert f"agent-eval run {target} --suite suites/default.yaml --judge none --report out" in workflow_text
+    assert f"agent-eval doctor {target}" in workflow_text and "--judge claude-code" in workflow_text
+    assert "compare baseline/report.json out/report.json --markdown" in workflow_text
     notes = (project / "AGENT_EVAL.md").read_text()
     assert notes.startswith("# Evals for my-agent") and "agent-eval compare" in notes
     if framework != "http":
