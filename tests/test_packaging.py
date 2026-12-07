@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -73,3 +74,38 @@ def test_readme_line_count_claim_is_roughly_true() -> None:
     assert abs(claimed - actual) <= 0.2 * actual, (
         f"README says about {claimed} lines but agent_eval/ has {actual}; update the sentence"
     )
+
+
+def test_python_m_agent_eval_is_the_command(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """`python -m agent_eval` runs `agent_eval.cli.main` and exits with its code (2 for a usage error)."""
+    monkeypatch.setattr(sys, "argv", ["agent-eval"])
+    with pytest.raises(SystemExit) as raised:
+        runpy.run_module("agent_eval", run_name="__main__", alter_sys=True)
+    assert raised.value.code == 2
+    assert "usage: agent-eval" in capsys.readouterr().err
+
+
+def test_coverage_claims_in_readme_and_docs_track_the_enforced_floor() -> None:
+    """README and docs/coverage.md state measured coverage; pyproject's fail_under is two points below it."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    recorded = (ROOT / "docs" / "coverage.md").read_text(encoding="utf-8")
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    floor = pyproject["tool"]["coverage"]["report"]["fail_under"]
+    assert pyproject["tool"]["coverage"]["run"] == {"source": ["agent_eval"], "branch": True}
+
+    claim = re.search(r"Measured test coverage: ([\d.]+)% of statements and branches", readme)
+    assert claim and "docs/coverage.md" in readme, "README should state the measured coverage with a link"
+    python_total = re.search(r"\*\*Python total:\*\* ([\d.]+)%", recorded)
+    assert python_total, "docs/coverage.md should record '**Python total:** N%'"
+    for number in (float(claim.group(1)), float(python_total.group(1))):
+        assert abs(number - (floor + 2)) <= 3, (
+            f"{number}% is stale: fail_under is {floor} (measured total minus two); re-measure and update"
+        )
+
+    ts_claim = re.search(r"TypeScript kit: ([\d.]+)% of statements", readme)
+    ts_total = re.search(r"\*\*TypeScript kit total:\*\* ([\d.]+)%", recorded)
+    config = (ROOT / "adapters" / "typescript" / "vitest.config.ts").read_text(encoding="utf-8")
+    ts_floor = re.search(r"statements: (\d+)", config)
+    assert ts_claim and ts_total and ts_floor, "the TypeScript kit coverage must be stated in all three"
+    for number in (float(ts_claim.group(1)), float(ts_total.group(1))):
+        assert abs(number - (int(ts_floor.group(1)) + 2)) <= 3, f"{number}% is stale vs vitest.config.ts"

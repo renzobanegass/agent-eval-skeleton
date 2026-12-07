@@ -28,8 +28,18 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Build the kit
         run: npm run build --workspace @agent-eval/adapter-kit
-      - name: Test the kit (vitest)
-        run: npx vitest run packages/adapter-kit
+      - name: Test the kit (vitest, coverage thresholds from vitest.config.ts)
+        run: npx vitest run packages/adapter-kit --coverage
+      - name: Coverage total to the job summary
+        if: always()
+        run: |
+          node -e '
+            const total = require("./coverage/coverage-summary.json").total;
+            const cell = (k) => `${total[k].pct}% ${k} (${total[k].covered}/${total[k].total})`;
+            console.log("## Coverage of packages/adapter-kit/src (vitest, v8)\n");
+            console.log(["statements", "branches", "functions", "lines"].map(cell).join(", ") + ".");
+            console.log("Thresholds: vitest.config.ts; the committed numbers: docs/coverage.md.");
+          ' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"

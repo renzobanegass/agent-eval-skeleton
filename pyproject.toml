@@ -47,6 +47,8 @@ Documentation = "https://github.com/renzobanegass/agent-eval-skeleton/tree/main/
 [project.optional-dependencies]
 dev = [
   "pytest>=8.0",
+  "pytest-cov>=6.0",
+  "coverage[toml]>=7.6",
   "ruff>=0.17",
   "mypy>=1.14",
   "types-PyYAML>=6.0",
@@ -80,6 +82,20 @@ agent_eval = ["py.typed", "templates/*.tmpl"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["slow: takes more than a few seconds (builds a distribution, starts servers)"]
+
+[tool.coverage.run]
+# `pytest --cov` measures the library only, statements and branches; nothing in agent_eval/ is omitted.
+# docs/coverage.md records the measured total per module and which paths only the optional extras reach.
+source = ["agent_eval"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+precision = 2
+# Two points below the total recorded in docs/coverage.md; tests/test_packaging.py keeps the README,
+# docs/coverage.md and this number within three points of each other. Raise it when coverage rises.
+fail_under = 94.85
 
 [tool.ruff]
 line-length = 110

@@ -198,3 +198,46 @@ def test_malformed_suites_are_rejected(tmp_path: Path, body: str) -> None:
     path.write_text(body)
     with pytest.raises(FixtureError):
         load_suite(path)
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ("- not a mapping\n", "a suite is a mapping with keys name, version, fixtures"),
+        ("name: s\nversion: 1\nfixtures: []\nextra: 1\n", "a suite is a mapping with keys"),
+        ("name: '  '\nversion: 1\nfixtures: [{}]\n", "name must be a non-empty string"),
+        ("name: s\nversion: true\nfixtures: [{}]\n", "version must be a positive integer"),
+        ("name: s\nversion: 1\nfixtures: {}\n", "fixtures must be a non-empty list"),
+        ("name: s\nversion: 1\nfixtures: [a]\n", r"fixtures\[0\] must have exactly the keys"),
+        (
+            "name: s\nversion: 1\nfixtures:\n  - {path: '', id: a, version: 1, sha256: x}\n",
+            r"fixtures\[0\]: path, id and sha256 must be non-empty strings",
+        ),
+        (
+            "name: s\nversion: 1\nfixtures:\n  - {path: a, id: 7, version: 1, sha256: x}\n",
+            "path, id and sha256 must be non-empty strings",
+        ),
+        (
+            "name: s\nversion: 1\nfixtures:\n  - {path: a, id: a, version: 0, sha256: x}\n",
+            r"fixtures\[0\]: version must be a positive integer",
+        ),
+        (
+            "name: s\nversion: 1\nfixtures:\n  - {path: a, id: a, version: true, sha256: x}\n",
+            r"fixtures\[0\]: version must be a positive integer",
+        ),
+    ],
+)
+def test_each_malformed_suite_field_is_named(tmp_path: Path, body: str, message: str) -> None:
+    path = tmp_path / "s.yaml"
+    path.write_text(body)
+    with pytest.raises(FixtureError, match=message):
+        load_suite(path)
+
+
+def test_suite_refuses_a_fixture_whose_id_changed(tmp_path: Path) -> None:
+    fixtures = write_suite_dir(tmp_path)
+    out = tmp_path / "suites" / "default.yaml"
+    freeze(fixtures, out)
+    (fixtures / "two.yaml").write_text("id: three\ntitle: t\ntask: go\nversion: 3\n")
+    with pytest.raises(FixtureError, match="../fixtures/two.yaml: id is 'three', the suite pins 'two'"):
+        load_suite_fixtures(out)

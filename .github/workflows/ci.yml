@@ -30,7 +30,31 @@ jobs:
       - name: Type-check (mypy --strict agent_eval)
         run: mypy --strict agent_eval
       - name: Tests
+        if: matrix.python-version != '3.12'
         run: pytest -q
+      - name: Tests with coverage (fail_under from pyproject.toml)
+        if: matrix.python-version == '3.12'
+        run: pytest -q --cov --cov-report=term-missing --cov-report=html --cov-report=json
+      - name: Coverage total to the job summary
+        if: matrix.python-version == '3.12' && always()
+        run: |
+          python - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, tomllib
+          totals = json.load(open("coverage.json"))["totals"]
+          floor = tomllib.load(open("pyproject.toml", "rb"))["tool"]["coverage"]["report"]["fail_under"]
+          print("## Coverage of agent_eval/ (statements + branches)\n")
+          print(
+              f"**{totals['percent_covered']:.2f}%** (floor `fail_under = {floor}`): "
+              f"{totals['covered_lines']}/{totals['num_statements']} statements, "
+              f"{totals['covered_branches']}/{totals['num_branches']} branches. "
+              "The HTML report is the `coverage-html` artifact; the committed table is docs/coverage.md."
+          )
+          EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.python-version == '3.12' && always()
+        with:
+          name: coverage-html
+          path: htmlcov/
       - name: Build sdist and wheel
         run: python -m build
       - name: Check the distributions
