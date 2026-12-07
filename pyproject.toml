@@ -57,6 +57,8 @@ dev = [
 pydantic = ["pydantic-ai-slim[anthropic]>=2.78,<3"]
 langgraph = ["langgraph>=1.2.25,<2", "langchain-core>=1.9.1,<2"]
 openai-agents = ["openai-agents>=0.26.2,<1"]
+crewai = ["crewai>=1.6.1,<2"]
+# examples/claude_agent_sdk_agent and the `claude-agent-sdk` judge; the wheel bundles a `claude` executable.
 agent-sdk = ["claude-agent-sdk>=0.2.190,<1"]
 # examples/oss: third-party agents wrapped for evaluation; install each in its own venv.
 aider = ["aider-chat>=0.86,<1"]

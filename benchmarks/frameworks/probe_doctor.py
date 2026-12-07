@@ -23,9 +23,10 @@ def run() -> list[Table]:
         ["Probe", *(LABELS[f] for f in FRAMEWORKS)],
         note=(
             "Each example runs on its own `serve_http` server on a free port; the doctor task "
-            "(`doctor: emit one approval card then finish`) is understood by all three scripted models. "
-            "Every probe is answered by the adapter kit, which is why the columns are identical: the "
-            "frameworks are not involved in anything the doctor measures except producing the card."
+            "(`doctor: emit one approval card then finish`) is understood by all five stand-in models "
+            "(the Claude Agent SDK column runs on the fake `claude`). Every probe is answered by the "
+            "adapter kit, which is why the columns are identical: the frameworks are not involved in "
+            "anything the doctor measures except producing the card."
         ),
     )
     results: dict[str, dict[str, str]] = {}

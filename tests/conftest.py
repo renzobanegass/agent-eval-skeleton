@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Iterator
 
 import pytest
 
-from examples.toy_agent.server import make_server
+# CrewAI decides at import time whether to phone home and whether to open its first-run
+# "view your traces?" prompt; `examples/crewai_agent/__init__.py` sets the same switches, but
+# `pytest.importorskip("crewai")` in a test module imports CrewAI before that package does.
+for _name, _value in (
+    ("CREWAI_DISABLE_TELEMETRY", "true"),
+    ("CREWAI_TRACING_ENABLED", "false"),
+    ("CREWAI_TESTING", "true"),
+):
+    os.environ.setdefault(_name, _value)
+
+from examples.toy_agent.server import make_server  # noqa: E402
 
 
 @pytest.fixture

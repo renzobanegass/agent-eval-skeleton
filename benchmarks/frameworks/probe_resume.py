@@ -16,6 +16,13 @@ GUARDS: dict[str, tuple[str, dict[str, Any], str, dict[str, Any]]] = {
     "pydantic_ai": ("new_messages()", {}, "all_messages()", {"translate_all_messages": True}),
     "langgraph": ("memoise=True", {}, "memoise=False", {"memoise": False}),
     "openai_agents": ("events_from=hooks", {}, "events_from=new_items", {"events_from": "new_items"}),
+    "crewai": ("cache=False", {}, "cache=True", {"tool_cache": True}),
+    "claude_agent_sdk": (
+        "can_use_tool for every call",
+        {},
+        "allowed_tools=[mcp__report]",
+        {"preapprove_server": True},
+    ),
 }
 SCENARIOS = ("publish-with-approval", "resume-two-cards")
 
@@ -56,7 +63,10 @@ def run() -> list[Table]:
             "Runs are tool-body executions counted outside the adapter; `tool_call events` is what the "
             "adapter emitted. LangGraph 'two interrupting calls in one turn' uses a scripted model that "
             "proposes `publish_report` and `ask_user` in the same turn (the `resume-two-cards` task), "
-            "the only shape in which LangGraph's node replay can re-run a tool."
+            "the only shape in which LangGraph's node replay can re-run a tool. CrewAI's guard is its "
+            "tool cache (on by default), which these fixtures never exercise because no call repeats; "
+            "the Claude Agent SDK's is permission routing: pre-approving the MCP server in "
+            "`allowed_tools` means Claude Code never asks `can_use_tool`, so there is no card."
         ),
     )
     for framework in FRAMEWORKS:
@@ -75,8 +85,8 @@ def run() -> list[Table]:
         "1b. The whole suite with the guard off: what the harness notices",
         ["Framework", "Adapter guard", "pass", "partial", "fail", "Fixtures not passing (failed checks)"],
         note=(
-            "The same ten fixtures the examples pass as shipped. A `partial` is a soft check "
-            "(`tool_results_paired`); a `fail` is a hard one."
+            "The same twelve fixtures the examples pass as shipped. A `partial` is a soft check "
+            "(`tool_results_paired`); a `fail` is a hard one (`cards_seen`, `tools_not_called`, ...)."
         ),
     )
     for framework in FRAMEWORKS:

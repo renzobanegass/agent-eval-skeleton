@@ -12,8 +12,8 @@ adapter on the kit for your framework with `TODO` markers where your code goes,
 a first fixture and a frozen suite ([getting-started.md](getting-started.md)).
 This page explains what that adapter does and why.
 
-Status of the code on this page: the toy agent, the Pydantic AI example, the
-LangGraph example and the OpenAI Agents SDK example in `examples/` are built on
+Status of the code on this page: the toy agent and the Pydantic AI, LangGraph,
+OpenAI Agents SDK, CrewAI and Claude Agent SDK examples in `examples/` are built on
 the kit and are tested in CI. The custom-loop section is an **untested sketch**: it
 shows where the seams are, against framework APIs as documented at the time of
 writing, and will need adjusting to your versions. Run `agent-eval doctor`
@@ -285,6 +285,178 @@ lines including the scripted model and the fake tools, with its own README descr
 (`requires_approval` → `approval` card, `CallDeferred` → `choice` card,
 structured `Refusal` → `refusal`) and its honest limits. It is the example to
 copy when your framework has deferred tools.
+
+## CrewAI
+
+See `examples/crewai_agent/` (tested in CI against `crewai>=1.6.1,<2` on a scripted
+`BaseLLM`; `CREWAI_AGENT_MODEL=anthropic/claude-sonnet-5-5` runs it live). CrewAI
+runs a ReAct text loop (`Thought` / `Action` / `Action Input` / `Observation`) to a
+`Final Answer` and has no pause/resume: whoever wants a human in the loop blocks
+inside `crew.kickoff()`. The example maps three seams, in the order they can carry a
+card:
+
+```python
+# condensed from examples/crewai_agent/agent.py and server.py
+from crewai import Agent, Crew, Process, Task
+from crewai.hooks import ToolCallHookContext, register_before_tool_call_hook
+from crewai.tools import BaseTool
+
+
+def approval_hook(context: ToolCallHookContext) -> bool | None:
+    """Runs before ToolUsage executes a tool; False blocks the call."""
+    world = getattr(context.agent, "_world", None)  # the run, via the agent it was built for
+    if world is None or context.tool_name not in APPROVAL_TOOLS:
+        return None
+    return (
+        None if world.approve(context.tool_name, dict(context.tool_input)) else False
+    )  # ask("approval", ...)
+
+
+register_before_tool_call_hook(approval_hook)  # the registry is global: one hook, every crew
+
+
+class AskUserTool(ReportTool):  # a tool may block on anything, so questions are a tool
+    def _run(self, prompt: str, options: list[str] | None = None) -> str:
+        return self._world.ask_user(prompt, options)  # ask("choice" | "question", ...)
+
+
+class RefuseTool(ReportTool):
+    result_as_answer: bool = True  # CrewAI ends the task with this output; no more model turns
+
+    def _run(self, reason: str) -> str:
+        self._world.refusal = reason
+        return reason
+
+
+class ReportRun(InMemoryRun):  # the Observer the world reports to
+    def run(self) -> None:
+        output = self.crew.kickoff()  # one call; every card blocks inside it
+        if self.world.refusal is not None:
+            self.emit("refusal", text=self.world.refusal, reason=self.world.refusal)
+        else:
+            self.emit("final", text=output.raw)
+```
+
+What the example settles:
+
+- **Tool events come from the tool's `_run`, not from CrewAI's callbacks.**
+  `step_callback` fires after the tool ran (first with the `ToolResult`, then with
+  the `AgentAction` whose `text` already holds the `Observation`) and `task_callback`
+  after the task, so neither can precede the side effect. Each tool hands the call
+  to a per-run `ReportWorld`, which emits `tool_call`, runs the body, emits
+  `tool_result` and keeps the side-effect summary. CrewAI's text protocol has no
+  call ids, so the world mints `call-<n>`.
+- **The approval is a `before_tool_call` hook.** It is CrewAI's one seam that runs
+  before a tool and can block it; CrewAI's own recipe there,
+  `context.request_human_input()`, is `input()` on the console. A blocked call
+  reaches the model as CrewAI's fixed observation `Tool execution blocked by hook.
+  Tool: publish_report`; the instructions tell the model what it means. The hook
+  registry is global, so the hook recognises its run through the agent it is called
+  for and ignores other agents.
+- **`human_input=True` is a review, not an approval.** After `Final Answer` the
+  executor calls `_ask_human_input(answer)` (`input()`) and re-runs the loop with the
+  feedback until the person sends an empty line. The example rebinds that method on
+  the executor CrewAI builds per task to a free-text `question` card
+  (`ReportAgent.create_agent_executor`); it is off by default because the fixtures
+  do not script a review card.
+- **Refusal is `result_as_answer=True`** on a `refuse` tool: CrewAI makes the tool's
+  output the final answer without another model turn, so refusing ends the run.
+- **Quirks a model-facing adapter must tolerate.** Every third tool result in a
+  task carries CrewAI's tool-format reminder as a trailer (`_remember_format`), so
+  JSON observations need `raw_decode`; CrewAI's tool cache (on by default) serves a
+  repeated identical call without running it, so the example turns it off; a failed
+  task is retried whole by default (`max_retry_limit`), which would duplicate every
+  event, so the example sets it to 0; and CrewAI phones home and opens a 20-second
+  interactive prompt on a machine's first run unless `CREWAI_DISABLE_TELEMETRY`,
+  `CREWAI_TRACING_ENABLED=false` and `CREWAI_TESTING=true` are set before it is
+  imported (`examples/crewai_agent/__init__.py` does).
+
+## Claude Agent SDK (Claude Code in-process)
+
+See `examples/claude_agent_sdk_agent/` (tested in CI against `claude-agent-sdk>=0.2.190,<1`
+on a fake `claude` that speaks the SDK's control protocol; the real run, on the
+user's subscription and no API key, is recorded in its README: `doctor` 16/16, 12/12).
+The SDK spawns Claude Code and gives the host two seams the CLI example had to
+build with a hook script and a relay: a permission callback and in-process MCP
+servers. Both are the adapter:
+
+```python
+# condensed from examples/claude_agent_sdk_agent/server.py
+import anyio
+from claude_agent_sdk import (
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    PermissionResultAllow,
+    PermissionResultDeny,
+    ResultMessage,
+    create_sdk_mcp_server,
+    tool,
+)
+
+
+class ClaudeAgentSdkRun(InMemoryRun):
+    async def can_use_tool(self, name, tool_input, context):
+        """Claude Code asks before every tool call nothing pre-approves; context.tool_use_id is the call_id."""
+        short = short_tool_name(name)
+        self._ids.setdefault(short, deque()).append(context.tool_use_id)
+        if short not in self.approval_tools:
+            return PermissionResultAllow()
+        if await anyio.to_thread.run_sync(
+            self.gate, short, dict(tool_input)
+        ):  # ask("approval", ...) off the loop
+            return PermissionResultAllow()
+        return PermissionResultDeny(message="The user rejected this action.")
+
+    def sdk_server(self):
+        return create_sdk_mcp_server(
+            "report",
+            tools=[
+                tool(spec["name"], spec["description"], spec["inputSchema"])(self._handler(spec["name"]))
+                for spec in tool_specs()
+            ],
+        )  # each handler: await anyio.to_thread.run_sync(self.handle_tool, name, args) -> tool_call, body, tool_result
+
+    async def _drive(self, workspace):
+        options = ClaudeAgentOptions(
+            system_prompt=INSTRUCTIONS,
+            tools=[],
+            allowed_tools=[],
+            permission_mode="default",
+            can_use_tool=self.can_use_tool,
+            mcp_servers={"report": self.sdk_server()},
+            strict_mcp_config=True,
+            setting_sources=[],
+            cwd=str(workspace),
+            max_turns=24,
+            model="sonnet",
+        )
+        async with ClaudeSDKClient(options) as client:
+            await client.query(user_prompt(self.task, self.context))
+            async for message in client.receive_response():
+                ...  # TextBlock -> message, built-in ToolUseBlock -> tool_call, ResultMessage -> final / error
+```
+
+What the example settles:
+
+- **Nothing in `allowed_tools`, or the callback never fires.** `allowed_tools=["mcp__report"]`
+  pre-approves the whole server; Claude Code then runs `publish_report` unasked, the
+  SDK warns (`CanUseToolShadowedWarning`) and the suite fails `cards_seen` on every
+  approval fixture. The example allows the non-gated tools *from the callback*
+  instead, which is also what gives it a `tool_use_id` for every call
+  (`benchmarks/frameworks` probe 1 measures the pre-approved variant).
+- **Blocking belongs on a worker thread.** The callback and the tool handlers run on
+  the SDK's event loop, which must keep reading the CLI; `anyio.to_thread.run_sync`
+  around `ask` does that.
+- **The SDK picks the `claude` that runs**: the one bundled in its wheel (Claude Code
+  2.1.337 for SDK 0.2.190) before the one on `PATH`. `resolve_cli()` follows the same
+  order for the identity, and `CLAUDE_AGENT_SDK_AGENT_CLI` overrides it; a fake on
+  `PATH` alone is not picked up, so the tests pass the double explicitly.
+- **A missing capability keeps the tool listed.** An MCP tool that is not registered
+  cannot be called at all, so under `CLAUDE_AGENT_SDK_AGENT_MISSING_CAPABILITY=publish`
+  `publish_report` stays in the server and answers `{"status": "unavailable",
+  "capability": "publish"}`; the model reports it with `report_missing_capability`.
+- **Errors are typed.** An `is_error` result, a `ProcessError` / `ResultError` from
+  the SDK and the run timeout (`anyio.fail_after`) all become one `error` event.
 
 ## Coding-agent CLIs (Claude Code, Codex)
 

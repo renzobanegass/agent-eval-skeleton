@@ -17,6 +17,11 @@ ORIGIN = {
     "openai_agents": (
         "the model's `function_call.call_id`, passed through unchanged (`ToolContext.tool_call_id`)"
     ),
+    "crewai": "minted by the adapter (`call-` + a counter): CrewAI's ReAct text protocol carries no call ids",
+    "claude_agent_sdk": (
+        "Claude Code's `tool_use_id`, handed to the adapter by the `can_use_tool` permission request "
+        "(`ToolPermissionContext.tool_use_id`) and matched to the MCP call that follows"
+    ),
 }
 
 
@@ -28,7 +33,7 @@ def _shape(call_id: str) -> str:
 
 def run() -> list[Table]:
     replay = Table(
-        "3a. Replay from after=0 and tool event pairing, ten fixtures each",
+        "3a. Replay from after=0 and tool event pairing, twelve fixtures each",
         [
             "Framework",
             "replay_stable ok",
@@ -43,16 +48,19 @@ def run() -> list[Table]:
         ["Framework", "Id shape(s) seen", "Origin"],
         note=(
             "The scripted models give LangGraph and the Agents SDK an id per call (`call_<tool>` / "
-            "`call-<n>`); the Pydantic AI script gives none and the framework mints one. A live model "
-            "supplies its own ids in every case; the frameworks pass them through."
+            "`call-<n>`); the Pydantic AI script gives none and the framework mints one; the fake "
+            "`claude` mints `toolu_fake_<n>` where the real CLI mints `toolu_...`. A live model supplies "
+            "its own ids in every case and the frameworks pass them through, except CrewAI, whose text "
+            "protocol has none, so the adapter counts."
         ),
     )
     order = Table(
         "3c. Events before and after the approval card (`publish-with-approval`)",
         ["Framework", "Before the card", "After the answer"],
         note=(
-            "Identical by construction: all three adapters hold the proposal back and emit the call "
-            "only once it runs."
+            "All five adapters hold the proposal back and emit the call only once it runs. CrewAI's "
+            "extra `message` events are the model's `Thought`, which CrewAI's `step_callback` reports "
+            "only after the step's tool ran."
         ),
     )
     for framework in FRAMEWORKS:
