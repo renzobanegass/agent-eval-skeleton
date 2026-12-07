@@ -258,6 +258,31 @@ def _openai() -> list[str]:
     return [same_object, reloaded, conflicting]
 
 
+def _crewai() -> list[str]:
+    # CrewAI has no pause/resume: the approval is a `before_tool_call` hook and the question a tool,
+    # both blocking inside `kickoff()`. There is no state object to resume twice or to contradict.
+    return [
+        "n/a: no resume API; the card blocks inside `kickoff()` (a `before_tool_call` hook or a tool's "
+        "`_run`), so a second answer has nothing to resume",
+        "n/a: a run is one `kickoff()`; CrewAI exposes no mid-run state to serialise (its memory and "
+        "`@persist` are for Flows, between runs)",
+        "n/a: the hook's `False` is consumed once; the only layer that can refuse a second answer is the "
+        "adapter kit (2a)",
+    ]
+
+
+def _claude_agent_sdk() -> list[str]:
+    # The permission decision is one `control_response` to one `control_request` on a live session.
+    return [
+        "n/a: `can_use_tool` answers one `control_request` inside a live `ClaudeSDKClient` session; the SDK "
+        "has no call that replays it",
+        "n/a: a session is one `claude` process; a pending permission request is a frame awaiting its "
+        "reply on stdio and is not part of any serialised state",
+        "n/a: one request, one reply; a second `POST .../cards/{id}` is refused by the adapter kit (2a) "
+        "before it could reach the SDK",
+    ]
+
+
 def framework_layer() -> Table:
     quiet()
     table = Table(
@@ -270,19 +295,31 @@ def framework_layer() -> Table:
         ],
         note=(
             "Driven through each framework's own API with the scripted model. `publish ran Nx` is the "
-            "tool's own counter after the whole cell; `+M model calls` is the cost of the second resume."
+            "tool's own counter after the whole cell; `+M model calls` is the cost of the second resume. "
+            "CrewAI and the Claude Agent SDK have no resume API to drive: their cards block inside one "
+            "call, so the rows state why rather than a number."
         ),
     )
     for framework, probe in (
         ("pydantic_ai", _pydantic),
         ("langgraph", _langgraph),
         ("openai_agents", _openai),
+        ("crewai", _crewai),
+        ("claude_agent_sdk", _claude_agent_sdk),
     ):
+        import examples.cli_shared.world as world
+        import examples.crewai_agent.agent as ca
         import examples.langgraph_agent.agent as la
         import examples.openai_agents_agent.agent as oa
         import examples.pydantic_ai_agent.agent as pa
 
-        module = {"pydantic_ai": pa, "langgraph": la, "openai_agents": oa}[framework]
+        module = {
+            "pydantic_ai": pa,
+            "langgraph": la,
+            "openai_agents": oa,
+            "crewai": ca,
+            "claude_agent_sdk": world,
+        }[framework]
         with counting_metrics(module, Counter()):
             table.rows.append([LABELS[framework], *probe()])
     return table

@@ -18,8 +18,8 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install (all three framework extras)
-        run: python -m pip install -e ".[dev,pydantic,langgraph,openai-agents]"
+      - name: Install (all five framework extras)
+        run: python -m pip install -e ".[dev,pydantic,langgraph,openai-agents,crewai,agent-sdk]"
       - name: The probes reproduce the committed numbers (scripted models, no network)
         run: pytest -q tests/test_benchmarks_frameworks.py
       - name: Print the tables

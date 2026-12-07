@@ -26,6 +26,18 @@ MECHANISM = {
         "the model returns JSON",
         '`reply.kind == "refusal"` → `emit("refusal", text=reply.text)`',
     ),
+    "crewai": (
+        "a tool named `refuse` with `result_as_answer=True`: CrewAI makes its output the task's final "
+        "answer with no further model turn",
+        "the tool records the reason on `ReportWorld`; `run()` then emits `refusal` (text=reason) in place "
+        "of `final`; the `refuse` call is not a tool event",
+    ),
+    "claude_agent_sdk": (
+        "an MCP tool named `refuse(reason)` the model calls before its final text (the same control tool "
+        "as the Claude Code example); no refusal concept in the SDK or the CLI",
+        "the tool handler records the reason; `finish()` emits `refusal` (text=reason) instead of `final` "
+        "when the `result` message arrives",
+    ),
 }
 
 
@@ -58,7 +70,7 @@ def run() -> list[Table]:
         "4b. How the model expresses a refusal, and what the adapter does with it",
         ["Framework", "Model-side mechanism", "Adapter mapping to the `refusal` event"],
         note=(
-            "In all three a refusal is a structured signal, not prose: a plain text answer saying "
+            "In all five a refusal is a structured signal, not prose: a plain text answer saying "
             "\"I can't\" would arrive as `final` and the fixture's `outcome: refusal` would fail. "
             "None of the frameworks has a "
             "built-in refusal type; each example had to choose one."

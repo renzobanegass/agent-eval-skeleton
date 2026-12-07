@@ -38,6 +38,48 @@ minor bump may change the contract, and the changelog says exactly where.
   Mastra: a `suspend()` tool's `execute` runs again on resume and `toolResults`
   repeats the whole run) are recorded in the package READMEs.
 
+- **CrewAI example** (`examples/crewai_agent/`, extra `crewai`, `crewai>=1.6.1,<2`):
+  a single-agent Crew on the adapter kit. Tool events come from each tool's `_run`
+  through a per-run `ReportWorld` (CrewAI's `step_callback` / `task_callback` fire
+  only after the tool ran; its text protocol has no call ids, so the adapter mints
+  `call-<n>`); the `approval` card is a `before_tool_call` hook, CrewAI's one seam
+  that runs before a tool and can block it (its own recipe there is `input()`);
+  `ask_user` is a tool that blocks on a `choice` / `question` card; `refuse` is a
+  tool with `result_as_answer=True`; `report_missing_capability` ->
+  `capability_unavailable`; the model's `Thought` -> `message`. CrewAI's
+  `human_input=True` (a review of the final answer through `input()`) is rebound to
+  a free-text `question` card behind `CREWAI_AGENT_REVIEW=1`. Scripted `BaseLLM`
+  replaying the toy agent's decision table from the ReAct history (tolerating the
+  tool-format reminder CrewAI appends to every third observation);
+  `CREWAI_AGENT_MODEL` runs it live. Telemetry, tracing and CrewAI's 20-second
+  first-run prompt are switched off before import. `tests/test_crewai_example.py`
+  (12/12 in-process and over HTTP, `doctor`, the hook, the rejection, the review
+  card), `.github/workflows/crewai-example.yml`.
+- **Claude Agent SDK example** (`examples/claude_agent_sdk_agent/`, extra
+  `agent-sdk`): Claude Code driven by `claude-agent-sdk` (0.2.190, bundling Claude
+  Code 2.1.337) on the user's subscription login, no API key. The fixtures' tools
+  are an in-process MCP server (`@tool` + `create_sdk_mcp_server`, from the specs in
+  `examples/cli_shared/world.py`); the `can_use_tool` permission callback is the
+  `approval` card and supplies Claude Code's `tool_use_id` as the `call_id` of
+  every tool event; `ask_user` / `refuse` / `report_missing_capability` as in the
+  Claude Code example; `ResultMessage` -> `final` with `num_turns`,
+  `duration_api_ms` and `total_cost_usd` in `state.usage`; SDK errors and the run
+  timeout -> `error`. Blocking on a card happens on a worker thread so the SDK's
+  loop keeps reading the CLI. `setting_sources=[]`, `strict_mcp_config`, a custom
+  system prompt and a temporary workspace isolate the run; `tools=[]` by default.
+  `tests/fake_clis/fake_claude_sdk.py` is a stand-in `claude` that speaks the SDK's
+  control protocol (`initialize`, `can_use_tool`, `mcp_message`, stream-json,
+  `result`), so `tests/test_claude_agent_sdk_example.py` and
+  `.github/workflows/claude-agent-sdk-example.yml` run with no network and no
+  login; the real-CLI test is `slow` and skipped without `claude`. Real run on
+  2026-12-06: `doctor` 16/16, suite 12/12 with `--judge claude-code`, US$0.086 list
+  price (README). Found and documented: `allowed_tools=["mcp__report"]` shadows the
+  callback, so nothing is pre-approved.
+- `benchmarks/frameworks` now probes five examples (CrewAI with its tool-cache flag,
+  the Claude Agent SDK on the fake `claude` with the `preapprove_server` flag, whose
+  "off" state shows the harness catching the missing approval card: 6 pass, 1
+  partial, 5 fail); `results.md` and `docs/findings/frameworks-2026-12.md`
+  regenerated and extended; `docs/adapters.md` gained the two sections.
 - **`agent-eval init [DIR] --framework {custom,http,pydantic-ai,langgraph,openai-agents,claude-code,codex}
   [--name NAME] [--force]`** (`agent_eval/init.py`, `docs/getting-started.md`):
   one command from an empty directory to a first report. It writes `agent.py`,

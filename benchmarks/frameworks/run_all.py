@@ -15,6 +15,7 @@ import difflib
 import logging
 import sys
 import time
+import warnings
 from pathlib import Path
 
 from benchmarks.frameworks import (
@@ -70,6 +71,9 @@ def render() -> tuple[str, dict[str, float]]:
     """All tables as one markdown document, plus the wall time per probe (not in the document)."""
     quiet()
     logging.getLogger("openai.agents").setLevel(logging.ERROR)
+    # The Claude Agent SDK warns, correctly, when `allowed_tools` shadows `can_use_tool`; probe 1
+    # switches that guard off on purpose, so the warning would repeat once per run.
+    warnings.filterwarnings("ignore", message="can_use_tool will not be invoked")
     parts = [header()]
     timings: dict[str, float] = {}
     for title, module in PROBES:

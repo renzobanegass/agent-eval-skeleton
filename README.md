@@ -246,8 +246,8 @@ agent = InMemoryAgent(MyRun, identity={"name": "my-agent", "version": "1.0"})
 serve_http(lambda: agent, host="127.0.0.1", port=8765).serve_forever()
 ```
 
-This is a sketch; `examples/toy_agent/agent.py` and the Pydantic AI, LangGraph and
-OpenAI Agents SDK examples are the tested versions, all built on the kit. [docs/adapters.md](docs/adapters.md) walks through the
+This is a sketch; `examples/toy_agent/agent.py` and the Pydantic AI, LangGraph,
+OpenAI Agents SDK, CrewAI and Claude Agent SDK examples are the tested versions, all built on the kit. [docs/adapters.md](docs/adapters.md) walks through the
 framework examples and has a sketch for non-Python agents, labelled as untested.
 
 The same kit exists for Node: [`adapters/typescript/`](adapters/typescript/README.md)
@@ -439,7 +439,22 @@ for a real one (`pip install -e ".[dev,langgraph]"`, then
 a `needs_approval` tool's interruption becomes the `approval` card and the run
 resumes from `result.to_state()`; `OPENAI_AGENTS_MODEL=gpt-5` runs it live.
 
-What the three frameworks do at the seams the harness checks (resume, duplicate answers, replay,
+`examples/crewai_agent/` does the same as a single-agent [CrewAI](https://docs.crewai.com)
+Crew (`pip install -e ".[dev,crewai]"`, `python -m examples.crewai_agent --port 8769`):
+a `before_tool_call` hook on `publish_report` is the `approval` card (CrewAI's own
+`human_input=True` is a review of the final answer, mapped to a `question` card and
+off by default), `ask_user` is a tool that blocks on the card, `refuse` is a tool with
+`result_as_answer=True`; `CREWAI_AGENT_MODEL=anthropic/claude-sonnet-5-5` runs it live.
+
+`examples/claude_agent_sdk_agent/` drives **Claude Code through the Claude Agent SDK**
+(`pip install -e ".[dev,agent-sdk]"`, `python -m examples.claude_agent_sdk_agent --port 8770`)
+on the user's subscription login, no API key: the fixtures' tools are an in-process
+MCP server (`@tool` + `create_sdk_mcp_server`) and the `can_use_tool` permission
+callback is the `approval` card, with Claude Code's `tool_use_id` as the `call_id`.
+Tests and CI run it against a fake `claude` that speaks the SDK's control protocol;
+the real run (12/12, `doctor` 16/16, US$0.086 list price) is recorded in its README.
+
+What the five frameworks do at the seams the harness checks (resume, duplicate answers, replay,
 refusal, model calls, restart), measured: [docs/findings/frameworks-2026-12.md](docs/findings/frameworks-2026-12.md).
 
 ## Coding-agent CLIs as the agent under test: Claude Code and Codex
@@ -537,9 +552,10 @@ before they are written (credential shapes and canaries become
 the fixtures, starts the toy agent, runs `doctor`, runs the suite into
 `out/healthy`, gates it with `compare` against `baseline/report.json`, uploads
 `out/` as an artifact, and finally proves that `TOY_AGENT_BUG=unavailable_as_empty`
-makes the suite exit non-zero. `pydantic-ai-example.yml`, `langgraph-example.yml` and
-`openai-agents-example.yml` run each framework example's tests, `doctor` and the suite
-against it on its scripted model; `typescript-kit.yml` builds the TypeScript workspace
+makes the suite exit non-zero. `pydantic-ai-example.yml`, `langgraph-example.yml`,
+`openai-agents-example.yml`, `crewai-example.yml` and `claude-agent-sdk-example.yml` run each
+framework example's tests, `doctor` and the suite against it on its scripted model (a fake
+`claude` for the SDK one); `typescript-kit.yml` builds the TypeScript workspace
 (Node 20 for the kit, Node 22 for the examples), runs vitest, then `doctor` and the
 suite against the echo, Vercel AI SDK and Mastra servers. No secrets are required by any of them. To evaluate
 your own agent, replace the "Start the toy agent" step with

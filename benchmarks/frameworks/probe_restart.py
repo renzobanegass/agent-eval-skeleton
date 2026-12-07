@@ -205,6 +205,30 @@ def _openai() -> list[str]:
     ]
 
 
+def _crewai() -> list[str]:
+    return [
+        "none: a run is one `kickoff()` on one thread; nothing mid-run is serialised",
+        "n/a: the card blocks inside the `before_tool_call` hook, in the process that dies",
+        "n/a: the card blocks inside the tool's `_run`, in the process that dies",
+        "lost with the process: `ReportWorld` is a plain object on the run",
+        "CrewAI's human-in-the-loop seams (`human_input`, `request_human_input`) are console prompts by "
+        "design; a pause that survives a restart needs a Flow with `@persist` and `human_feedback`, which "
+        "is a different program than a Crew",
+    ]
+
+
+def _claude_agent_sdk() -> list[str]:
+    return [
+        "none: the `claude` process is the session; a pending `can_use_tool` is a `control_request` "
+        "frame waiting for its `control_response` on stdio",
+        "n/a: the request dies with the process",
+        "n/a: the MCP `tools/call` dies with the process",
+        "lost with the process: the summary lives on the run, the MCP server is in-process",
+        "Claude Code can resume a *transcript* (`ClaudeAgentOptions(resume=session_id)`), which replays "
+        "the conversation, not an unanswered permission request; not exercised here",
+    ]
+
+
 def run() -> list[Table]:
     quiet()
     table = Table(
@@ -220,14 +244,17 @@ def run() -> list[Table]:
         note=(
             '"pass" means the resumed run reached the expected final answer with new framework objects '
             "built from the serialised state. The side-effect summary (`published_count`, `last_audience`) "
-            "is what `GET /runs/{id}` returns as `state`; in all three examples it lives in a per-run object "
-            "the framework never serialises."
+            "is what `GET /runs/{id}` returns as `state`; in all five examples it lives in a per-run object "
+            "the framework never serialises. CrewAI and the Claude Agent SDK offer nothing to serialise "
+            "mid-run, so their rows say so instead of measuring."
         ),
     )
     for framework, probe in (
         ("pydantic_ai", _pydantic),
         ("langgraph", _langgraph),
         ("openai_agents", _openai),
+        ("crewai", _crewai),
+        ("claude_agent_sdk", _claude_agent_sdk),
     ):
         table.rows.append([LABELS[framework], *probe()])
     return [table]

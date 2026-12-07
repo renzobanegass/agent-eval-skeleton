@@ -1,9 +1,11 @@
 """Probe 5: model calls per fixture and per card round-trip.
 
 The scripted model is wrapped at the framework's model interface (`WrapperModel`,
-`BaseChatModel._generate`, `Model.get_response`), so a count is one request the
-framework made to its model. The per-card table reads the count at the moment each
-card was posted.
+`BaseChatModel._generate`, `Model.get_response`, `BaseLLM.call`), so a count is one
+request the framework made to its model. The per-card table reads the count at the
+moment each card was posted. The Claude Agent SDK example has no model interface on
+the host side; its count is the `num_turns` the CLI reports in its `result`, and the
+per-card split is not observable (`-`).
 """
 
 from __future__ import annotations
@@ -16,14 +18,21 @@ def run() -> list[Table]:
         "5a. Model calls per fixture (scripted model)",
         ["Fixture", *(LABELS[f] for f in FRAMEWORKS), "Cards"],
         note=(
-            "Every fixture costs the same number of model calls in the three frameworks: one per tool step "
-            "plus one for the answer. Answering a card adds no model call of its own; the resumed turn "
-            "is the one that would have followed the tool anyway."
+            "Every fixture costs the same number of model calls in the in-process frameworks: one per "
+            "tool step plus one for the answer. Answering a card adds no model call of its own; the "
+            "resumed turn is the one that would have followed the tool anyway. The Claude Agent SDK "
+            "figure is the CLI's own `num_turns`; its refusals cost one turn more because `refuse` is a "
+            "tool call there and the refusal text a separate turn, where the other four refuse in one "
+            "structured output."
         ),
     )
     per_card = Table(
         "5b. Where the calls fall around the cards",
         ["Fixture", "Framework", "Before card 1", "Between cards", "After the last card", "Total"],
+        note=(
+            "`-` for the Claude Agent SDK: the model runs inside the `claude` process and the SDK does "
+            "not expose where its turns fall relative to a permission request."
+        ),
     )
     records = {f: run_fixtures(f) for f in FRAMEWORKS}
     for index, record in enumerate(records[FRAMEWORKS[0]]):

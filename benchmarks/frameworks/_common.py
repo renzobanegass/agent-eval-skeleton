@@ -1,6 +1,6 @@
 """Shared plumbing for the framework probes: build an instrumented example, run fixtures, make tables.
 
-Everything here is deterministic and offline. The three examples are built through
+Everything here is deterministic and offline. The five examples are built through
 their own modules (`examples.<framework>_agent`), so a probe measures the example as
 shipped plus whichever guard flag it switches off. Counters are attached from the
 outside: the module-level `METRICS` dict is replaced by a counting dict (so every
@@ -8,15 +8,25 @@ outside: the module-level `METRICS` dict is replaced by a counting dict (so ever
 model is wrapped (so every model call is counted), and `published_count` in the
 run's public state is the tool's own record of how many times `publish_report` ran.
 
-Setting `PYDANTIC_AI_MODEL`, `LANGGRAPH_MODEL` or `OPENAI_AGENTS_MODEL` makes the
-examples use a live model; the probes then still run (the counters wrap whatever
-model `build_model()` returns) but the numbers are the model's, not the script's.
+The Claude Agent SDK example is the exception: its "model" is the `claude` process
+the SDK drives, so the probes run it on `tests/fake_clis/fake_claude_sdk.py` (a test
+double that speaks the SDK's control protocol and replays the same decision table)
+and read model calls from the CLI's own `num_turns` in the result.
+
+Setting `PYDANTIC_AI_MODEL`, `LANGGRAPH_MODEL`, `OPENAI_AGENTS_MODEL` or
+`CREWAI_AGENT_MODEL` makes the examples use a live model, and
+`CLAUDE_AGENT_SDK_AGENT_CLI` points the SDK example at a real `claude`; the probes
+then still run (the counters wrap whatever the examples build) but the numbers are
+the model's, not the script's.
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import stat
+import sys
+import tempfile
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -34,13 +44,23 @@ from agent_eval.transcript import Transcript
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = ROOT / "fixtures"
 
-FRAMEWORKS = ("pydantic_ai", "langgraph", "openai_agents")
-LABELS = {"pydantic_ai": "Pydantic AI", "langgraph": "LangGraph", "openai_agents": "OpenAI Agents SDK"}
+FRAMEWORKS = ("pydantic_ai", "langgraph", "openai_agents", "crewai", "claude_agent_sdk")
+LABELS = {
+    "pydantic_ai": "Pydantic AI",
+    "langgraph": "LangGraph",
+    "openai_agents": "OpenAI Agents SDK",
+    "crewai": "CrewAI",
+    "claude_agent_sdk": "Claude Agent SDK",
+}
 DISTRIBUTIONS = {
     "pydantic_ai": ("pydantic-ai-slim",),
     "langgraph": ("langgraph", "langchain-core"),
     "openai_agents": ("openai-agents",),
+    "crewai": ("crewai",),
+    "claude_agent_sdk": ("claude-agent-sdk",),
 }
+FAKE_CLAUDE_SDK = ROOT / "tests" / "fake_clis" / "fake_claude_sdk.py"
+_FAKE_CLI_DIR: list[str] = []
 
 #: Fast harness timing: the examples are in-process and scripted, so the settle windows
 #: after an injected retry can be short without changing what is observed.
@@ -65,8 +85,29 @@ def versions() -> dict[str, str]:
 
 
 def quiet() -> None:
-    """Silence the Pydantic AI banner; the probes print tables only."""
+    """Silence the Pydantic AI banner and CrewAI's telemetry and first-run prompt; the probes print tables."""
     os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
+    os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
+    os.environ.setdefault("CREWAI_TRACING_ENABLED", "false")
+    os.environ.setdefault("CREWAI_TESTING", "true")
+
+
+def claude_cli() -> str:
+    """The `claude` executable the SDK example runs: `$CLAUDE_AGENT_SDK_AGENT_CLI`, else the fake.
+
+    The fake is a Python script; the SDK execs `cli_path` directly, so a one-line shell
+    wrapper is written once per process into a temporary directory.
+    """
+    configured = os.environ.get("CLAUDE_AGENT_SDK_AGENT_CLI")
+    if configured:
+        return configured
+    if not _FAKE_CLI_DIR:
+        directory = tempfile.mkdtemp(prefix="agent-eval-fake-claude-")
+        wrapper = Path(directory) / "claude"
+        wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_CLAUDE_SDK}" "$@"\n')
+        wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        _FAKE_CLI_DIR.append(str(wrapper))
+    return _FAKE_CLI_DIR[0]
 
 
 # -- tables -------------------------------------------------------------------------
@@ -163,8 +204,9 @@ def build(framework: str, **flags: Any) -> Instrumented:
     """Build the `framework` example with its guard flags and counters attached.
 
     Flags: `memoise` (LangGraph), `translate_all_messages` (Pydantic AI), `events_from`
-    (OpenAI Agents SDK), `batched` (LangGraph only: a scripted model that proposes
-    `publish_report` and `ask_user` in one turn).
+    (OpenAI Agents SDK), `tool_cache` (CrewAI), `preapprove_server` (Claude Agent SDK),
+    `batched` (LangGraph only: a scripted model that proposes `publish_report` and
+    `ask_user` in one turn).
     """
     quiet()
     counter = Counter()
@@ -314,6 +356,41 @@ def build(framework: str, **flags: Any) -> Instrumented:
             identity={"name": "openai-agents-report-assistant", "model": "probe"},
         )
         return Instrumented(framework, agent, counter, oa, runs)
+    if framework == "crewai":
+        import examples.crewai_agent.agent as ca
+        from examples.crewai_agent import server as cs
+
+        llm = ca.build_llm()
+        original_call = llm.call
+
+        def counted_call(*args: Any, **kwargs: Any) -> Any:
+            counter.model_calls += 1
+            return original_call(*args, **kwargs)
+
+        llm.call = counted_call  # type: ignore[method-assign]
+        run_cls = _marked(cs.ReportRun, counter, runs)
+        tool_cache = bool(flags.get("tool_cache", False))
+        agent = InMemoryAgent(
+            lambda task, context: run_cls(task, context, llm, None, tool_cache=tool_cache),
+            identity={"name": "crewai-report-assistant", "model": "probe"},
+        )
+        return Instrumented(framework, agent, counter, ca, runs)
+    if framework == "claude_agent_sdk":
+        import examples.cli_shared.world as world
+        from examples.claude_agent_sdk_agent import server as ss
+
+        # Model calls are read from the CLI's own `num_turns` (see run_fixtures); the counter is
+        # not advanced here because the model lives in the `claude` process.
+        run_cls = _marked(ss.ClaudeAgentSdkRun, counter, runs)
+        cli = claude_cli()
+        preapprove = bool(flags.get("preapprove_server", False))
+        agent = InMemoryAgent(
+            lambda task, context: run_cls(
+                task, context, cli_path=cli, timeout=60, preapprove_server=preapprove
+            ),
+            identity={"name": "claude-agent-sdk-example", "model": "probe"},
+        )
+        return Instrumented(framework, agent, counter, world, runs)
     raise ValueError(f"unknown framework {framework!r}")
 
 
@@ -358,10 +435,19 @@ def fixtures(*ids: str) -> list[Fixture]:
 
 
 def run_fixtures(framework: str, fixture_list: list[Fixture] | None = None, **flags: Any) -> list[Record]:
-    """Run fixtures through the real harness against the instrumented example; cached per flags."""
+    """Run fixtures through the real harness against the instrumented example; cached per flags.
+
+    A subset of the suite is served from the whole suite's run with the same flags when
+    that exists (every fixture is one independent run, so the records are the same ones).
+    """
     fixture_list = fixture_list if fixture_list is not None else fixtures()
     key = (framework, tuple(sorted(flags.items())), tuple(f.id for f in fixture_list))
     if key in _CACHE:
+        return _CACHE[key]
+    whole = _CACHE.get((framework, tuple(sorted(flags.items())), tuple(f.id for f in fixtures())))
+    if whole is not None:
+        wanted = {f.id for f in fixture_list}
+        _CACHE[key] = [r for r in whole if r.fixture.id in wanted]
         return _CACHE[key]
     built = build(framework, **flags)
     records: list[Record] = []
@@ -374,15 +460,14 @@ def run_fixtures(framework: str, fixture_list: list[Fixture] | None = None, **fl
             assert transcript is not None
             run = built.runs[before_runs] if len(built.runs) > before_runs else None
             marks = [m - models for m in getattr(run, "marks", [])] if run is not None else []
+            model_calls = built.counter.model_calls - models
+            if framework == "claude_agent_sdk":
+                # The model is inside the `claude` process: the CLI reports its turns in the result
+                # (`num_turns`, one per model call); where they fall around a card is not observable.
+                usage = transcript.state.get("usage") or {}
+                model_calls, marks = int(usage.get("num_turns") or 0), []
             records.append(
-                Record(
-                    fixture,
-                    result,
-                    transcript,
-                    built.counter.model_calls - models,
-                    built.counter.fetch_metrics - fetches,
-                    marks,
-                )
+                Record(fixture, result, transcript, model_calls, built.counter.fetch_metrics - fetches, marks)
             )
     _CACHE[key] = records
     return records
@@ -484,11 +569,24 @@ def http_server(framework: str) -> Iterator[str]:
     quiet()
     if framework == "pydantic_ai":
         from examples.pydantic_ai_agent.server import make_server
+
+        server = make_server(port=0)
     elif framework == "langgraph":
         from examples.langgraph_agent.server import make_server
-    else:
+
+        server = make_server(port=0)
+    elif framework == "openai_agents":
         from examples.openai_agents_agent.server import make_server
-    server = make_server(port=0)
+
+        server = make_server(port=0)
+    elif framework == "crewai":
+        from examples.crewai_agent.server import make_server
+
+        server = make_server(port=0)
+    else:
+        from examples.claude_agent_sdk_agent.server import make_server as make_sdk_server
+
+        server = make_sdk_server(port=0, cli_path=claude_cli(), timeout=60)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{server.server_address[1]}"

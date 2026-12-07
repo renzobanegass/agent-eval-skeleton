@@ -1,0 +1,46 @@
+name: claude-agent-sdk-example
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  claude-agent-sdk-example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev,agent-sdk]"
+      - name: Test the example end to end (fake `claude` speaking the SDK's control protocol; no network, no login)
+        run: pytest -q tests/test_claude_agent_sdk_example.py
+      - name: Put the fake `claude` where the example is told to look
+        run: |
+          mkdir -p "$RUNNER_TEMP/fake-claude"
+          printf '#!/bin/sh\nexec "%s" "%s/tests/fake_clis/fake_claude_sdk.py" "$@"\n' "$(command -v python)" "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/fake-claude/claude"
+          chmod +x "$RUNNER_TEMP/fake-claude/claude"
+          echo "CLAUDE_AGENT_SDK_AGENT_CLI=$RUNNER_TEMP/fake-claude/claude" >> "$GITHUB_ENV"
+      - name: Doctor the in-process agent
+        run: python -m agent_eval doctor --agent examples.claude_agent_sdk_agent:ClaudeAgentSdkAgent --timeout 60
+      - name: Start the Claude Agent SDK example agent
+        run: |
+          python -m examples.claude_agent_sdk_agent --port 8770 &
+          for _ in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:8770/health >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+      - name: Run the suite with the rubric judge (no secrets needed)
+        run: python -m agent_eval run --agent-url http://127.0.0.1:8770 --fixtures fixtures/ --report out/claude-agent-sdk --no-llm-judge --timeout 60
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: claude-agent-sdk-eval-report
+          path: out/claude-agent-sdk
