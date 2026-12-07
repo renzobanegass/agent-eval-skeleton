@@ -10,6 +10,7 @@ permissions:
 jobs:
   pydantic-ai-example:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       PYDANTIC_AI_NO_BANNER: "1"
     steps:

@@ -15,6 +15,7 @@ jobs:
   kit-node20:
     name: adapter-kit (node 20, zero deps)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +60,7 @@ jobs:
   workspace-node22:
     name: kit + Vercel AI SDK + Mastra examples (node 22)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
