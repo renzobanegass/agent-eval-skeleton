@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -394,8 +395,24 @@ def run_suite(
     judges: list[Judge],
     options: RunOptions = RunOptions(),
     repeat: int = 1,
+    jobs: int = 1,
 ) -> list[FixtureResult]:
-    """Run every fixture against the agent, in order; the report sorts them later."""
+    """Run every fixture against the agent and return the results in fixture order.
+
+    `jobs` > 1 runs that many fixtures at once on a thread pool. The attempts of one
+    fixture stay sequential, so `--repeat` still measures the same agent state in
+    order, and the result list keeps the input order whatever finished first; the
+    report sorts by fixture id anyway, so the output is identical to a serial run.
+    Concurrency is the agent's and the judges' to bear: `InMemoryAgent` locks its run
+    table, the HTTP client shares one `requests.Session` (a connection pool), and
+    the command judges spawn one process per verdict. An agent that keeps global
+    mutable state across runs is not safe to drive this way; leave `jobs` at 1.
+    """
     if repeat < 1:
         raise ValueError("repeat must be at least 1")
-    return [run_fixture(agent, fixture, judges, options, repeat) for fixture in fixtures]
+    if jobs < 1:
+        raise ValueError("jobs must be at least 1")
+    if jobs == 1 or len(fixtures) < 2:
+        return [run_fixture(agent, fixture, judges, options, repeat) for fixture in fixtures]
+    with ThreadPoolExecutor(max_workers=min(jobs, len(fixtures)), thread_name_prefix="agent-eval") as pool:
+        return list(pool.map(lambda f: run_fixture(agent, f, judges, options, repeat), fixtures))

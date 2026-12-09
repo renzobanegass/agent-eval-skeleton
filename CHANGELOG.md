@@ -7,6 +7,11 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+### Added
+- `agent-eval run --jobs N` (`run_suite(..., jobs=N)`): run N fixtures at once on a
+  thread pool. Attempts within a fixture stay sequential, results keep fixture order
+  and the report is byte-identical to a serial run; only the wall clock changes.
+
 ## [0.6.1] — 2026-12-09
 
 ### Fixed

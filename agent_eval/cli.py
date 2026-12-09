@@ -109,6 +109,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--repeat", type=int, default=1, metavar="N", help="run each fixture N times (default 1)"
     )
     run.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        metavar="N",
+        help="run N fixtures at once (default 1; the report is identical, only faster)",
+    )
+    run.add_argument(
         "--judge",
         choices=JUDGE_CHOICES,
         default="auto",
@@ -339,6 +346,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     """`run`: drive every fixture, write the report, print one line per fixture; exit 0/1."""
     if args.repeat < 1:
         raise CliError("--repeat must be at least 1")
+    if args.jobs < 1:
+        raise CliError("--jobs must be at least 1")
     if args.link and not args.summary_md:
         raise CliError("--link needs --summary-md")
     fixtures, suite = load_cases(args)
@@ -353,7 +362,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     off_line = model_judge_off_line(judges, choice, fixtures)
     if off_line:
         print(off_line, file=sys.stderr if args.json else sys.stdout)
-    results = run_suite(agent, fixtures, judges, RunOptions(timeout=args.timeout), repeat=args.repeat)
+    results = run_suite(
+        agent, fixtures, judges, RunOptions(timeout=args.timeout), repeat=args.repeat, jobs=args.jobs
+    )
     report = build_report(
         results,
         args.agent_url or args.agent,
