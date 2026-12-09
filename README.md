@@ -4,6 +4,7 @@
 [![evals](https://github.com/renzobanegass/agent-eval-skeleton/actions/workflows/evals.yml/badge.svg)](https://github.com/renzobanegass/agent-eval-skeleton/actions/workflows/evals.yml)
 [![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)](pyproject.toml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![pypi](https://img.shields.io/pypi/v/agent-eval-skeleton.svg)](https://pypi.org/project/agent-eval-skeleton/)
 
 Measured test coverage: 96.85% of statements and branches in `agent_eval/`
 (TypeScript kit: 96.01% of statements), enforced in CI with a floor two
@@ -95,8 +96,7 @@ event mapping done and `TODO` markers where the model, the instructions and the
 tools go; `--framework http` writes no adapter, your service already speaks the
 contract, and the commands take `--agent-url`. Nothing is overwritten without
 `--force`. [docs/getting-started.md](docs/getting-started.md) has the flow per
-framework; until 0.5 is on PyPI, install with
-`pip install "git+https://github.com/renzobanegass/agent-eval-skeleton"`.
+framework; `pip install agent-eval-skeleton` gives you the `agent-eval` command.
 
 ## Quickstart (60 seconds)
 
@@ -130,10 +130,10 @@ The diff is a handful of lines and reads as the bug itself:
 
 The same suite runs over HTTP: `python -m examples.toy_agent --port 8765` in
 one terminal, `agent-eval run --agent-url http://127.0.0.1:8765 ...` in
-another. The package is not on PyPI yet; to use the harness against your own
-agent from another project, `pip install "git+https://github.com/renzobanegass/agent-eval-skeleton"`
-gives you the `agent-eval` command and the library (the fixtures and examples
-stay in this repository).
+another. To use the harness against your own agent from another project,
+`pip install agent-eval-skeleton` gives you the `agent-eval` command and the
+library (the fixtures and examples stay in this repository; `pip install
+"git+https://github.com/renzobanegass/agent-eval-skeleton"` tracks main).
 
 ## Point it at your agent
 
