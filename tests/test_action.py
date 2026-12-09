@@ -115,7 +115,12 @@ class Runner:
         cwd = ROOT / self.resolve(step.get("working-directory", "."))
         self.output_file.write_text("", encoding="utf-8")
         proc = subprocess.run(
-            ["bash", "-c", step["run"]], cwd=cwd, env=env, capture_output=True, text=True, check=False
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         self.logs[name] = proc.stdout + proc.stderr
         self.codes[name] = proc.returncode

@@ -175,6 +175,7 @@ runs:
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         set -uo pipefail
+        set +e  # GitHub runs bash with -e; this step captures exit codes itself
         tmp="$RUNNER_TEMP/agent-eval"
         mkdir -p "$tmp"
         rm -f "$tmp/run.json" "$tmp/compare.json" "$tmp/comment.md"
@@ -221,6 +222,7 @@ runs:
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         set -uo pipefail
+        set +e  # GitHub runs bash with -e; this step captures exit codes itself
         tmp="$RUNNER_TEMP/agent-eval"
         if [ ! -f "$REPORT_DIR/report.json" ]; then
           echo "no $REPORT_DIR/report.json to compare (the run did not finish)"
@@ -323,6 +325,7 @@ runs:
         FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
       run: |
         set -uo pipefail
+        set +e  # GitHub runs bash with -e; this step captures exit codes itself
         if [ -z "$RUN_CODE" ] || [ "$RUN_CODE" -ge 2 ]; then
           echo "::error::agent-eval run failed (exit ${RUN_CODE:-none}); see the 'Run the suite' step"
           exit 2

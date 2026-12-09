@@ -354,6 +354,7 @@ def test_agent_sdk_judge_without_the_package(monkeypatch: pytest.MonkeyPatch) ->
     assert not AgentSdkJudge.available()
     with pytest.raises(ModelCallError, match="claude-agent-sdk is not installed"):
         AgentSdkJudge().call_model("s", "u")
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/claude" if name == "claude" else None)
     assert isinstance(select_judges("claude-agent-sdk", env={})[1], CommandJudge)
 
 
