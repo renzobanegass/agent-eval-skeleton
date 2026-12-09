@@ -8,7 +8,7 @@ The public surface is small on purpose. Agent authors implement `Agent` and
 else is an implementation detail that may move.
 """
 
-__version__ = "0.6.0"  # single source; pyproject.toml reads it (dynamic version)
+__version__ = "0.6.1"  # single source; pyproject.toml reads it (dynamic version)
 
 from agent_eval.adapters import InMemoryAgent, InMemoryRun, serve_http
 from agent_eval.client import HttpAgent
