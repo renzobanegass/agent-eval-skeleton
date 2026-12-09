@@ -7,6 +7,15 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+### Fixed
+
+- `InMemoryRun`: a card left pending inside a framework's `ThreadPoolExecutor` worker
+  (CrewAI 1.15 runs the agent loop that way) could keep the interpreter alive for ever
+  at exit, because `concurrent.futures` joins its workers from a threading shutdown hook
+  that runs before the main thread is reported dead. The kit now registers its own
+  shutdown hook after that one, so it runs first and releases every pending card; the
+  `crewai-example` workflow no longer hangs until its timeout.
+
 ## [0.6.0] — 2026-12-07
 
 ### Added

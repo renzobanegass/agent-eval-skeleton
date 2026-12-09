@@ -69,6 +69,36 @@ from agent_eval.protocol import (
 #: How often a thread blocked on a card checks that the interpreter is still running.
 EXIT_POLL_SECONDS = 0.5
 
+#: Set when the interpreter starts shutting down; every pending card is released then.
+_SHUTTING_DOWN = threading.Event()
+_SHUTDOWN_HOOK_LOCK = threading.Lock()
+_SHUTDOWN_HOOK_INSTALLED = False
+
+
+def _release_pending_cards_on_shutdown() -> None:
+    """Install (once) a shutdown hook that wakes every thread blocked on a card.
+
+    `threading._shutdown` runs the registered hooks newest first, before it joins
+    non-daemon threads, and `concurrent.futures` registers its own hook (which joins
+    every worker thread) at import time. Registering ours later means it runs first,
+    so a framework that runs the agent loop inside a `ThreadPoolExecutor` cannot keep
+    the interpreter alive on an unanswered card. The private `_register_atexit` is
+    what `concurrent.futures` itself uses; `atexit` would run too late.
+    """
+    global _SHUTDOWN_HOOK_INSTALLED
+    with _SHUTDOWN_HOOK_LOCK:
+        if _SHUTDOWN_HOOK_INSTALLED:
+            return
+        register = getattr(threading, "_register_atexit", None)
+        if register is not None:
+            # `concurrent.futures.thread` registers its worker-joining hook when it is
+            # first imported, which can be lazily, later than this call; import it now so
+            # ours is registered after it and therefore runs before it.
+            import concurrent.futures.thread  # noqa: F401
+
+            register(_SHUTTING_DOWN.set)
+        _SHUTDOWN_HOOK_INSTALLED = True
+
 
 @dataclass
 class _Card:
@@ -94,6 +124,7 @@ class InMemoryRun:
         self._lock = threading.RLock()
         self._answered = threading.Condition(self._lock)
         self._thread: threading.Thread | None = None
+        _release_pending_cards_on_shutdown()
 
     # -- for the subclass -------------------------------------------------------
 
@@ -150,7 +181,9 @@ class InMemoryRun:
             card = self._cards[card_id]
             while card.answer is None:
                 self._answered.wait(timeout=EXIT_POLL_SECONDS)
-                if card.answer is None and not threading.main_thread().is_alive():
+                if card.answer is None and (
+                    _SHUTTING_DOWN.is_set() or not threading.main_thread().is_alive()
+                ):
                     raise RuntimeError(f"card {card_id!r} was still pending when the interpreter exited")
             return card.answer
 

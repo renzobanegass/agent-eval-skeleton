@@ -310,3 +310,43 @@ def test_pending_card_does_not_hold_interpreter_exit() -> None:
     assert proc.returncode == 0, proc.stderr
     assert "main done" in proc.stdout and "released: card 'card-1' was still pending" in proc.stdout
     assert elapsed < 10, f"exit took {elapsed:.1f}s"
+
+
+PENDING_CARD_IN_THREAD_POOL_AT_EXIT = """
+import concurrent.futures, sys, time
+from agent_eval.adapters import InMemoryRun
+
+class R(InMemoryRun):
+    def run(self):
+        try:
+            self.ask("question", "never answered")
+        except RuntimeError as exc:
+            print("released:", exc, flush=True)
+            raise
+
+run = R("task", {})
+# A framework that runs the agent loop inside a ThreadPoolExecutor (CrewAI 1.15 does):
+# concurrent.futures joins its workers from a threading shutdown hook, before the main
+# thread is reported dead, so the release must come from a hook that runs earlier.
+pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+pool.submit(run._guarded_run)
+time.sleep(0.3)
+print("main done", flush=True)
+"""
+
+
+def test_pending_card_in_a_thread_pool_does_not_hold_interpreter_exit() -> None:
+    import subprocess
+    import sys
+
+    started = time.monotonic()
+    proc = subprocess.run(
+        [sys.executable, "-c", PENDING_CARD_IN_THREAD_POOL_AT_EXIT],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    elapsed = time.monotonic() - started
+    assert proc.returncode == 0, proc.stderr
+    assert "main done" in proc.stdout and "released: card 'card-1' was still pending" in proc.stdout
+    assert elapsed < 10, f"exit took {elapsed:.1f}s"
