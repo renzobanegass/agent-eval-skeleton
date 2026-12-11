@@ -98,9 +98,17 @@ inputs:
       `agent-eval-skeleton==0.6.0`.
     required: false
     default: ""
+  comment-key:
+    description: Stable suite key for the pull-request comment. Defaults to artifact-name.
+    required: false
+    default: ""
+  allow-removed:
+    description: Allow baseline-passing fixtures to be removed without counting them as regressions.
+    required: false
+    default: "false"
   comment:
     description: >-
-      Post (or update) the one pull-request comment marked `<!-- agent-eval -->`. Needs the
+      Post or update the suite's pull-request comment. Needs the
       `pull-requests: write` permission.
     required: false
     default: "true"
@@ -191,11 +199,18 @@ runs:
         REPORT_DIR: ${{ inputs.report-dir }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        set -uo pipefail
-        set +e  # GitHub runs bash with -e; this step captures exit codes itself
+        set -euo pipefail
         tmp="$RUNNER_TEMP/agent-eval"
         mkdir -p "$tmp"
         rm -f "$tmp/run.json" "$tmp/compare.json" "$tmp/comment.md"
+        # Clear only the generated evidence, even when report-dir also holds other files.
+        if [ -z "$REPORT_DIR" ]; then
+          echo "::error::report-dir must be nonempty"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        rm -f -- "$REPORT_DIR/report.json" "$REPORT_DIR/report.md"
+        rm -rf -- "$REPORT_DIR/transcripts"
         args=(run --report "$REPORT_DIR" --judge "$JUDGE" --repeat "$REPEAT" --timeout "$TIMEOUT")
         args+=(--json --summary-md "$tmp/comment.md" --link "$RUN_URL")
         if [ -n "$PASS_K" ]; then
@@ -222,8 +237,13 @@ runs:
           args+=(--judge-key-env "$JUDGE_KEY_ENV")
         fi
         echo "agent-eval ${args[*]}"
-        python -m agent_eval "${args[@]}" > "$tmp/run.json"
-        code=$?
+        code=0
+        python -m agent_eval "${args[@]}" > "$tmp/run.json" || code=$?
+        if [ "$code" -le 1 ] && [ -f "$REPORT_DIR/report.json" ]; then
+          echo "report-written=true" >> "$GITHUB_OUTPUT"
+        elif [ "$code" -le 1 ]; then
+          code=2
+        fi
         cat "$tmp/run.json"
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         if [ "$code" -ge 2 ]; then
@@ -237,6 +257,8 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         BASELINE: ${{ inputs.baseline }}
+        ALLOW_REMOVED: ${{ inputs.allow-removed }}
+        REPORT_WRITTEN: ${{ steps.run.outputs.report-written }}
         GATE_PASS_K: ${{ inputs.gate-pass-k }}
         MAX_PASS_K_DROP: ${{ inputs.max-pass-k-drop }}
         MIN_TRIALS: ${{ inputs.min-trials }}
@@ -247,7 +269,7 @@ runs:
         set -uo pipefail
         set +e  # GitHub runs bash with -e; this step captures exit codes itself
         tmp="$RUNNER_TEMP/agent-eval"
-        if [ ! -f "$REPORT_DIR/report.json" ]; then
+        if [ "$REPORT_WRITTEN" != "true" ] || [ ! -f "$REPORT_DIR/report.json" ]; then
           echo "no $REPORT_DIR/report.json to compare (the run did not finish)"
           echo "exit-code=skipped" >> "$GITHUB_OUTPUT"
           exit 0
@@ -255,6 +277,9 @@ runs:
         args=(compare "$BASELINE" "$REPORT_DIR/report.json" --markdown --out "$tmp/comment.md" --link "$RUN_URL" --json)
         if [ "$STRICT" = "true" ]; then
           args+=(--strict)
+        fi
+        if [ "$ALLOW_REMOVED" = "true" ]; then
+          args+=(--allow-removed)
         fi
         if [ -n "$GATE_PASS_K" ]; then
           args+=(--gate-pass-k "$GATE_PASS_K")
@@ -277,16 +302,23 @@ runs:
       id: collect
       shell: bash
       env:
+        REPORT_WRITTEN: ${{ steps.run.outputs.report-written }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         REPORT_DIR: ${{ inputs.report-dir }}
       run: |
         set -euo pipefail
         tmp="$RUNNER_TEMP/agent-eval"
-        report="$WORKING_DIRECTORY/$REPORT_DIR"
+        report="$REPORT_DIR"
+        if [[ "$report" != /* ]]; then
+          report="$WORKING_DIRECTORY/$report"
+        fi
         report="${report#./}"
         {
-          echo "report-json=$report/report.json"
-          echo "report-md=$report/report.md"
+          if [ "$REPORT_WRITTEN" = "true" ]; then
+            echo "artifact-path=$report"
+            echo "report-json=$report/report.json"
+            echo "report-md=$report/report.md"
+          fi
           python - "$tmp" <<'PY'
         import json, pathlib, sys
         tmp = pathlib.Path(sys.argv[1])
@@ -301,30 +333,38 @@ runs:
         print("regressions=" + ",".join(cmp.get("regressions") or []))
         PY
         } >> "$GITHUB_OUTPUT"
-        if [ -f "$tmp/comment.md" ]; then
+        if [ "$REPORT_WRITTEN" = "true" ] && [ -f "$tmp/comment.md" ]; then
           cat "$tmp/comment.md" >> "$GITHUB_STEP_SUMMARY"
         fi
 
     - name: Comment on the pull request
-      if: inputs.comment == 'true' && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
+      if: steps.run.outputs.report-written == 'true' && inputs.comment == 'true' && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
+        COMMENT_KEY: ${{ inputs.comment-key }}
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
         COMMENT_PATH: ${{ runner.temp }}/agent-eval/comment.md
       with:
         script: |
           const fs = require('fs');
-          const marker = '<!-- agent-eval -->';
+          const legacy = '<!-- agent-eval -->';
+          const fallback = process.env.ARTIFACT_NAME || 'agent-eval-report';
+          const key = process.env.COMMENT_KEY || fallback;
+          const marker = `<!-- agent-eval:${Buffer.from(key, 'utf8').toString('hex')} -->`;
+          const migrateLegacy = !process.env.COMMENT_KEY && fallback === 'agent-eval-report';
           const path = process.env.COMMENT_PATH;
           if (!fs.existsSync(path)) {
             core.warning('agent-eval wrote no comment: the run did not produce a report (see the run step)');
             return;
           }
-          const body = fs.readFileSync(path, 'utf8');
+          const body = marker + '\n' + fs.readFileSync(path, 'utf8').replace(/^<!-- agent-eval -->\r?\n/, '');
           const { owner, repo } = context.repo;
           const issue_number = context.issue.number;
           try {
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
-            const mine = comments.find((c) => typeof c.body === 'string' && c.body.includes(marker));
+            const hasMarker = (c, value) => c.body?.split(/\r?\n/, 1)[0] === value;
+            const mine = comments.find((c) => hasMarker(c, marker))
+              || (migrateLegacy && comments.find((c) => hasMarker(c, legacy)));
             if (mine) {
               await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
               core.info(`updated the agent-eval comment ${mine.id} on #${issue_number}`);
@@ -341,10 +381,10 @@ runs:
           }
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      if: always() && inputs.artifact == 'true'
+      if: always() && steps.run.outputs.report-written == 'true' && inputs.artifact == 'true'
       with:
         name: ${{ inputs.artifact-name }}
-        path: ${{ inputs.working-directory }}/${{ inputs.report-dir }}
+        path: ${{ steps.collect.outputs.artifact-path }}
         if-no-files-found: warn
 
     - name: Gate

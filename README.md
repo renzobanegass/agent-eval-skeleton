@@ -441,10 +441,10 @@ agent-eval compare baseline/report.json out/healthy/report.json
 ```
 
 prints the fixtures whose status changed, lists new and removed ones, and
-exits `1` on a regression: a fixture that was `pass` and no longer is, or a
-new fixture that does not pass. Improvements and removals exit `0`, so a
-regression blocks a merge while a fix does not need a baseline update to go
-green. When both reports repeated, the interval of the difference in pass rate
+exits `1` when a baseline-passing fixture fails to pass or is removed, or
+when a new fixture fails to pass. Use `--allow-removed` to permit intentional
+removals. Removing a fixture that already failed in the baseline is reported
+and leaves the gate green. When both reports repeated, the interval of the difference in pass rate
 is shown too; it is information, not the rule. `compare` refuses
 (exit `2`) to compare reports from agents whose `identity` (`name`, `version`,
 `build`) differs unless you pass `--allow-identity-change`, because a green

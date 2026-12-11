@@ -66,12 +66,15 @@ def test_regressed_fixtures_is_the_shared_definition() -> None:
     cur = report(
         fixture("a", "fail"), fixture("b", "fail"), fixture("new_ok", "pass"), fixture("new_bad", "partial")
     )
-    assert regressed_fixtures(base, cur) == ["a", "new_bad"]
+    assert regressed_fixtures(base, cur) == ["a", "gone", "new_bad"]
+    assert regressed_fixtures(base, cur, allow_removed=True) == ["a", "new_bad"]
     assert regressed_fixtures(base, base) == []
     assert change_label("pass", "fail") == "regression" and change_label("fail", "pass") == "improvement"
     assert change_label("fail", "partial") == "changed" and change_label("pass", "pass") == ""
     assert change_label(None, "pass") == "new" and change_label(None, "fail") == "new (regression)"
-    assert change_label("pass", None) == "removed"
+    assert change_label("pass", None) == "removed (regression)"
+    assert change_label("pass", None, allow_removed=True) == "removed"
+    assert change_label("fail", None) == "removed"
 
 
 def test_comment_without_a_baseline_lists_every_fixture_and_the_failing_checks() -> None:
@@ -100,15 +103,15 @@ def test_comment_against_a_baseline_marks_regressions_improvements_new_and_remov
         fixture("a", "fail"), fixture("b", "pass"), fixture("fresh", "pass"), fixture("bad", "partial")
     )
     markdown, regressions = build_comment(cur, base, link="https://ci.example/run/1")
-    assert regressions == ["a", "bad"]
-    assert "### agent-eval: 2 regressions, 1 failing fixture" in markdown
-    assert "Regressions: `a`, `bad`" in markdown
+    assert regressions == ["a", "bad", "gone"]
+    assert "### agent-eval: 3 regressions, 1 failing fixture" in markdown
+    assert "Regressions: `a`, `bad`, `gone`" in markdown
     assert "| Fixture | Baseline | Current | Change |" in markdown
     assert "| a | pass | fail | **regression** |" in markdown
     assert "| b | fail | pass | improvement |" in markdown
     assert "| fresh | — | pass | new |" in markdown
     assert "| bad | — | partial | **new (regression)** |" in markdown
-    assert "| gone | pass | — | removed |" in markdown
+    assert "| gone | pass | — | **removed (regression)** |" in markdown
     assert "- `a` (fail): outcome" in markdown and "- `bad` (partial): outcome" in markdown
     assert "Full report and transcripts: https://ci.example/run/1 · agent-eval-skeleton" in markdown
     assert "Identity mismatch" not in markdown

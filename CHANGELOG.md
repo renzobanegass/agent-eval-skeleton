@@ -49,6 +49,14 @@ minor bump may change the contract, and the changelog says exactly where.
   produces a timeout finding.
 - Blocking agent calls and polling delays now consume at most the remaining
   attempt budget from the runner's perspective, including over HTTP.
+- The GitHub Action clears old report evidence and only compares, comments or
+  uploads after the current invocation writes a report.
+- Pull-request comments use a stable suite key derived from the artifact name
+  or set via `comment-key`. The default suite updates its legacy comment.
+- `compare` and the GitHub Action count removed baseline-passing fixtures as
+  regressions. Use `--allow-removed` or `allow-removed: true` for intentional removals.
+- The GitHub Action guide labels inputs unavailable at the pinned release, and
+  a packaging test checks the input table against the action metadata.
 
 ## [0.6.1] — 2026-12-09
 

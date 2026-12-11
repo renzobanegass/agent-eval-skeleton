@@ -55,20 +55,25 @@ def identity_conflicts(baseline: dict[str, Any], current: dict[str, Any]) -> lis
     ]
 
 
-def regressed_fixtures(baseline: dict[str, Any], current: dict[str, Any]) -> list[str]:
+def regressed_fixtures(
+    baseline: dict[str, Any], current: dict[str, Any], *, allow_removed: bool = False
+) -> list[str]:
     """Ids of the fixtures that regressed, sorted.
 
     A regression is a fixture that passed in the baseline and does not now, or a
     new fixture that does not pass. This is the one definition of "regression"
     `compare` and the action share.
-    Improvements, removals and a fixture failing in both reports are not regressions.
+    Removing a baseline pass also regresses unless `allow_removed` is set.
     """
     base, cur = by_id(baseline), by_id(current)
-    return sorted(
+    regressions = [
         fid
         for fid, fx in cur.items()
         if fx["status"] != "pass" and (fid not in base or base[fid]["status"] == "pass")
-    )
+    ]
+    if not allow_removed:
+        regressions.extend(fid for fid in base.keys() - cur.keys() if base[fid]["status"] == "pass")
+    return sorted(regressions)
 
 
 def _pass_k_sample(fixture: dict[str, Any], k: int) -> tuple[dict[str, Any], Fraction | None]:
@@ -141,12 +146,14 @@ def pass_k_lines(comparison: dict[str, Any]) -> list[str]:
     return lines
 
 
-def change_label(baseline_status: str | None, current_status: str | None) -> str:
+def change_label(
+    baseline_status: str | None, current_status: str | None, *, allow_removed: bool = False
+) -> str:
     """The word for one fixture's move between two reports ("" when nothing changed)."""
     if baseline_status is None:
         return "new" if current_status == "pass" else "new (regression)"
     if current_status is None:
-        return "removed"
+        return "removed (regression)" if baseline_status == "pass" and not allow_removed else "removed"
     if baseline_status == current_status:
         return ""
     if baseline_status == "pass":
@@ -224,7 +231,9 @@ def _checks_cell(fx: dict[str, Any]) -> str:
     return f"{sum(1 for c in checks if c.get('passed'))}/{len(checks)}"
 
 
-def _table(current: dict[str, Any], baseline: dict[str, Any] | None) -> tuple[list[str], list[str]]:
+def _table(
+    current: dict[str, Any], baseline: dict[str, Any] | None, *, allow_removed: bool
+) -> tuple[list[str], list[str]]:
     """The per-fixture table and the notes about fixtures whose definition changed."""
     cur = by_id(current)
     cur_repeat = int(current.get("repeat", 1))
@@ -241,8 +250,10 @@ def _table(current: dict[str, Any], baseline: dict[str, Any] | None) -> tuple[li
     lines = [head, "|---|---|---|---|" + ("---|" if with_intervals else "")]
     for fid in sorted(set(base) | set(cur)):
         b, c = base.get(fid), cur.get(fid)
-        label = change_label(b["status"] if b else None, c["status"] if c else None)
-        if label.startswith("regression") or label == "new (regression)":
+        label = change_label(
+            b["status"] if b else None, c["status"] if c else None, allow_removed=allow_removed
+        )
+        if "regression" in label:
             label = f"**{label}**"
         row = f"| {fid} | {_status_cell(b, base_repeat)} | {_status_cell(c, cur_repeat)} | {label} |"
         if with_intervals:
@@ -271,6 +282,7 @@ def build_comment(
     conflicts: list[str] | None = None,
     marker: str = MARKER,
     pass_k_gate: dict[str, Any] | None = None,
+    allow_removed: bool = False,
 ) -> tuple[str, list[str]]:
     """The PR comment for `current` (against `baseline` when given) and the regressed fixture ids.
 
@@ -284,7 +296,9 @@ def build_comment(
         summary = {s: statuses.count(s) for s in ("pass", "blocked", "partial", "fail", "error")}
         summary["total"] = len(statuses)
     failing = sorted(fx["id"] for fx in current["fixtures"] if is_failing(fx["status"], strict))
-    regressions = regressed_fixtures(baseline, current) if baseline is not None else None
+    regressions = (
+        regressed_fixtures(baseline, current, allow_removed=allow_removed) if baseline is not None else None
+    )
     verdict = _verdict(summary, failing, regressions)
     if pass_k_gate is not None:
         gate_rows = pass_k_gate["fixtures"]
@@ -306,7 +320,7 @@ def build_comment(
         ]
     if regressions:
         lines += ["Regressions: " + ", ".join(f"`{fid}`" for fid in regressions), ""]
-    table, notes = _table(current, baseline)
+    table, notes = _table(current, baseline, allow_removed=allow_removed)
     if len(current["fixtures"]) > DETAILS_ABOVE:
         lines += [
             "<details>",
