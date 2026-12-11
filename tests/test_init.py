@@ -239,3 +239,28 @@ def test_templates_are_package_data_and_every_referenced_one_exists() -> None:
     assert "templates/*.tmpl" in pyproject["tool"]["setuptools"]["package-data"]["agent_eval"]
     assert "graft agent_eval/templates" in (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
     assert {p.name for p in (ROOT / "agent_eval" / "templates").iterdir() if p.is_file()} == set(names)
+
+
+@pytest.mark.parametrize(
+    ("framework", "model_env"),
+    [("langgraph", "LANGGRAPH_MODEL"), ("openai-agents", "OPENAI_AGENTS_MODEL")],
+)
+def test_generated_model_defaults_run_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, framework: str, model_env: str
+) -> None:
+    pytest.importorskip(IMPORT_MODULE[framework])
+    monkeypatch.delenv(model_env, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "unused-test-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:1")
+    init_project(tmp_path, framework, "offline")
+    doctor = agent_eval("doctor", "--agent", "agent:agent", "--timeout", "5", cwd=tmp_path)
+    assert doctor.returncode == 0, doctor.stdout + doctor.stderr
+    assert "model=scripted" in doctor.stdout
+    assert "ok    card_round_trip" in doctor.stdout
+    run = agent_eval(
+        "run", "--agent", "agent:agent", "--suite", "suites/default.yaml", "--judge", "none", cwd=tmp_path
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    transcript = json.loads((tmp_path / "out/transcripts/first-case.json").read_text())
+    assert [event["type"] for event in transcript["events"]] == ["final"]
+    assert transcript["events"][0]["text"] == "Hello, team!"

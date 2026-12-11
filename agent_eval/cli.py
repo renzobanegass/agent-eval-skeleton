@@ -1,4 +1,4 @@
-"""Command line: `agent-eval init|run|validate|compare|doctor|suite|list|calibrate`.
+"""Command line: `agent-eval init|demo|run|validate|compare|doctor|suite|list|calibrate`.
 
 Exit codes: 0 ok, 1 a fixture failed or errored (or regressed, for `compare`),
 2 usage, fixture, suite, report, calibration-pack or scaffold error. Nothing here
@@ -100,6 +100,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     init.add_argument("--force", action="store_true", help="overwrite files that already exist")
+    demo = sub.add_parser("demo", help="try doctor, run and compare offline with the bundled toy agent")
+    demo.add_argument("--report", type=Path, default=Path("agent-eval-demo"), help="output directory")
     run = sub.add_parser("run", help="run every fixture against an agent and write a report")
     _add_target(run)
     _add_source(run)
@@ -418,6 +420,51 @@ def cmd_run(args: argparse.Namespace) -> int:
     return code
 
 
+def cmd_demo(args: argparse.Namespace) -> int:
+    """Run the healthy and buggy agents, succeeding when the planted regression is found."""
+    parser = build_parser()
+    healthy = "agent_eval.demo_agent:healthy"
+    buggy = "agent_eval.demo_agent:buggy"
+    fixtures = Path(__file__).resolve().with_name("demo_fixtures")
+    baseline, current = args.report / "healthy", args.report / "buggy"
+    baseline_json, current_json = baseline / "report.json", current / "report.json"
+
+    print("Doctor (healthy agent)")
+    if cmd_doctor(parser.parse_args(["doctor", "--agent", healthy])):
+        return 1
+    run_flags = ["--fixtures", str(fixtures), "--judge", "none"]
+    print("\nHealthy run")
+    if cmd_run(parser.parse_args(["run", "--agent", healthy, "--report", str(baseline), *run_flags])):
+        return 1
+
+    print("\nPlanted bug: unavailable metrics are reported as zero")
+    cmd_run(parser.parse_args(["run", "--agent", buggy, "--report", str(current), *run_flags]))
+    code = cmd_compare(
+        parser.parse_args(
+            [
+                "compare",
+                str(baseline_json),
+                str(current_json),
+                "--markdown",
+                "--out",
+                str(args.report / "comparison.md"),
+            ]
+        )
+    )
+    before, after = _load_report(baseline_json), _load_report(current_json)
+    expected = "refuse-unavailable-data"
+    if (
+        code != 1
+        or regressed_fixtures(before, after) != [expected]
+        or by_id(after)[expected]["status"] != "fail"
+    ):
+        print("demo error: expected only the unavailable-data fixture to fail", file=sys.stderr)
+        return 1
+    print(f"\nOpen {args.report / 'comparison.md'} to see what changed.")
+    print("Next: agent-eval init --framework custom")
+    return 0
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     """`validate`: load the fixtures (or check a suite's pins) and print one line each."""
     fixtures, suite = load_cases(args)
@@ -605,6 +652,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
 COMMANDS = {
     "init": cmd_init,
+    "demo": cmd_demo,
     "run": cmd_run,
     "validate": cmd_validate,
     "compare": cmd_compare,

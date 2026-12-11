@@ -15,29 +15,32 @@ Tool events come from the hooks, as tools run, not from `result.new_items`: afte
 a resume `new_items` carries the whole run again and translating it would
 duplicate events. The TODO markers are where your agent goes: the model, the
 instructions and the tools. `python -c "import agent"` works without a key; the
-SDK reads OPENAI_API_KEY on the first run.
+scripted model is the default. Set OPENAI_AGENTS_MODEL and OPENAI_API_KEY to use a real model.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Literal
 
 from agent_eval.adapters import InMemoryAgent, InMemoryRun
 from agents import Agent, RunConfig, RunContextWrapper, RunHooks, Runner, function_tool
-from agents.items import ModelResponse
+from agents.items import ModelResponse, TResponseInputItem, TResponseStreamEvent
+from agents.models.interface import Model
+from agents.testing import assistant_message, function_call
 from agents.tool import Tool
+from agents.usage import Usage
 from pydantic import BaseModel, Field
 
 #: Reported with every run; `agent-eval compare` refuses to diff reports from different identities.
 IDENTITY = {"name": "__AGENT_NAME__", "version": "0.1"}
 
 # TODO: your model (a name the SDK's default provider resolves) and your instructions.
-MODEL = os.environ.get("OPENAI_AGENTS_MODEL", "gpt-5")
+MODEL = os.environ.get("OPENAI_AGENTS_MODEL") or ""
 INSTRUCTIONS = """\
 You are __AGENT_NAME__. Answer in one or two sentences. Use the tools when the
 task needs them; ask the user with ask_user when a decision is theirs to make;
@@ -73,6 +76,37 @@ class World:
 
 def _json(**fields: Any) -> str:
     return json.dumps(fields, sort_keys=True)
+
+
+class ScriptedModel(Model):
+    """Greet the team, or exercise the approval tool on the doctor task."""
+
+    async def get_response(
+        self,
+        system_instructions: str | None,
+        input: str | list[TResponseInputItem],
+        *args: Any,
+        **kwargs: Any,
+    ) -> ModelResponse:
+        items = [{"role": "user", "content": input}] if isinstance(input, str) else input
+        first = items[0] if items else {}
+        prompt = first.get("content") if isinstance(first, dict) else None
+        is_probe = isinstance(prompt, str) and prompt.startswith("doctor:")
+        has_result = any(
+            (item.get("type") if isinstance(item, dict) else getattr(item, "type", None))
+            == "function_call_output"
+            for item in items
+        )
+        if is_probe and not has_result:
+            item = function_call("apply_change", {"summary": "doctor probe"}, call_id="probe")
+        else:
+            text = "Doctor probe finished." if is_probe else "Hello, team!"
+            item = assistant_message(Reply(kind="final", text=text).model_dump_json(), item_id="reply")
+        return ModelResponse(output=[item], usage=Usage(), response_id=None)
+
+    async def stream_response(self, *args: Any, **kwargs: Any) -> AsyncIterator[TResponseStreamEvent]:
+        raise NotImplementedError("the scripted model uses Runner.run_sync")
+        yield
 
 
 @lru_cache(maxsize=1)
@@ -192,7 +226,11 @@ class Run(InMemoryRun):
 
     def run(self) -> None:
         sdk_agent, hooks = build_agent(), EventHooks(self)
-        run_config = RunConfig(model=MODEL, workflow_name=IDENTITY["name"])
+        run_config = RunConfig(
+            model=MODEL or ScriptedModel(),
+            tracing_disabled=not MODEL,
+            workflow_name=IDENTITY["name"],
+        )
         result = Runner.run_sync(
             sdk_agent,
             user_prompt(self.task, self.context),
@@ -222,11 +260,11 @@ class Run(InMemoryRun):
             self.emit("final", text=reply.text if isinstance(reply, Reply) else str(reply))
 
 
-agent = InMemoryAgent(Run, identity={**IDENTITY, "model": MODEL})  # `--agent agent:agent`
+agent = InMemoryAgent(Run, identity={**IDENTITY, "model": MODEL or "scripted"})  # `--agent agent:agent`
 
 if __name__ == "__main__":  # `python agent.py` serves the same agent over the HTTP contract
     from agent_eval.adapters import serve_http
 
     server = serve_http(lambda: agent, host="127.0.0.1", port=8765)
-    print(f"{IDENTITY['name']} listening on {server.url} (model: {MODEL})", flush=True)
+    print(f"{IDENTITY['name']} listening on {server.url} (model: {MODEL or 'scripted'})", flush=True)
     server.serve_forever()

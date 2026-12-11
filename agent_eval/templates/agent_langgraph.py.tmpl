@@ -20,7 +20,7 @@ to resume values by order).
 
 The TODO markers are where your agent goes: the model, the instructions and the
 tools. `python -c "import agent"` works without a key; the model is built on the
-first run.
+first run. A scripted model is the default; set LANGGRAPH_MODEL to use a provider.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from functools import lru_cache
 from typing import Annotated, Any, TypedDict
 
 from agent_eval.adapters import InMemoryAgent, InMemoryRun
+from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
@@ -41,6 +42,7 @@ from langchain_core.messages import (
     ToolCall,
     ToolMessage,
 )
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.memory import MemorySaver
@@ -55,7 +57,7 @@ IDENTITY = {"name": "__AGENT_NAME__", "version": "0.1"}
 
 # TODO: your model (an `init_chat_model` string; needs the `langchain` package and the provider's
 # integration, e.g. `pip install langchain langchain-anthropic`) and your instructions.
-MODEL = os.environ.get("LANGGRAPH_MODEL", "anthropic:claude-sonnet-5-5")
+MODEL = os.environ.get("LANGGRAPH_MODEL") or ""
 INSTRUCTIONS = """\
 You are __AGENT_NAME__. Answer in one or two sentences. Use the tools when the
 task needs them; ask the user with ask_user when a decision is theirs to make;
@@ -219,9 +221,41 @@ def final_answer(messages: Sequence[BaseMessage]) -> tuple[str, str]:
     return "final", last.text
 
 
+class ScriptedChatModel(BaseChatModel):
+    """Greet the team, or exercise the approval tool on the doctor task."""
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> BaseChatModel:
+        return self
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        last = messages[-1]
+        if isinstance(last, HumanMessage) and last.text.startswith("doctor:"):
+            message = AIMessage(
+                content="",
+                tool_calls=[{"name": "apply_change", "args": {"summary": "doctor probe"}, "id": "probe"}],
+            )
+        elif isinstance(last, ToolMessage):
+            message = AIMessage(content="Doctor probe finished.")
+        else:
+            message = AIMessage(content="Hello, team!")
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
 @lru_cache(maxsize=1)
 def build_model() -> BaseChatModel:
     """The chat model for MODEL, built once on first use."""
+    if not MODEL:
+        return ScriptedChatModel()
     try:
         from langchain.chat_models import init_chat_model  # type: ignore[import-not-found,unused-ignore]
     except ImportError as exc:
@@ -261,11 +295,11 @@ class Run(InMemoryRun):
         self.emit(kind, text=text)
 
 
-agent = InMemoryAgent(Run, identity={**IDENTITY, "model": MODEL})  # `--agent agent:agent`
+agent = InMemoryAgent(Run, identity={**IDENTITY, "model": MODEL or "scripted"})  # `--agent agent:agent`
 
 if __name__ == "__main__":  # `python agent.py` serves the same agent over the HTTP contract
     from agent_eval.adapters import serve_http
 
     server = serve_http(lambda: agent, host="127.0.0.1", port=8765)
-    print(f"{IDENTITY['name']} listening on {server.url} (model: {MODEL})", flush=True)
+    print(f"{IDENTITY['name']} listening on {server.url} (model: {MODEL or 'scripted'})", flush=True)
     server.serve_forever()

@@ -12,6 +12,15 @@ minor bump may change the contract, and the changelog says exactly where.
 - `agent-eval run --jobs N` (`run_suite(..., jobs=N)`): run N fixtures at once on a
   thread pool. Attempts within a fixture stay sequential, results keep fixture order
   and the report is byte-identical to a serial run; only the wall clock changes.
+- `agent-eval demo` ships a scripted toy agent and two fixtures in the wheel.
+  It runs `doctor`, writes healthy and buggy reports, and catches a planted
+  regression with the rubric judge.
+
+### Changed
+
+- The first-run guides check Python 3.11+, start offline, and give a complete
+  HTTP probe. The LangGraph and OpenAI Agents scaffolds use scripted models by
+  default, with real models selected by environment variable.
 
 ## [0.6.1] — 2026-12-09
 

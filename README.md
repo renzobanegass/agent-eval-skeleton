@@ -75,14 +75,17 @@ what they cost.
 
 ## Five minutes to a first report
 
-Four commands from an empty directory to `report.md`, with nothing to read
-first:
+Requires Python 3.11 or later. Start in an empty directory and check the
+version before creating the virtual environment:
 
 ```bash
-pip install agent-eval-skeleton          # or: uv tool install agent-eval-skeleton
-agent-eval init --framework custom       # agent.py, fixtures/, suites/, a workflow, AGENT_EVAL.md
-agent-eval doctor --agent agent:agent    # 16 probes, all ok: the skeleton speaks the contract
-agent-eval run --agent agent:agent --suite suites/default.yaml --report out/baseline
+python3 --version                         # 3.11 or later
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install agent-eval-skeleton
+agent-eval demo                           # offline, with the bundled fixtures
+agent-eval init --framework custom        # agent.py, fixtures/, suites/, a workflow, AGENT_EVAL.md
+agent-eval doctor --agent agent:agent
+agent-eval run --agent agent:agent --suite suites/default.yaml --report out/baseline --judge none
 ```
 
 `init` writes a working adapter on the kit (`agent.py` echoes the task after
@@ -96,44 +99,32 @@ event mapping done and `TODO` markers where the model, the instructions and the
 tools go; `--framework http` writes no adapter, your service already speaks the
 contract, and the commands take `--agent-url`. Nothing is overwritten without
 `--force`. [docs/getting-started.md](docs/getting-started.md) has the flow per
-framework; `pip install agent-eval-skeleton` gives you the `agent-eval` command.
+framework; `python -m pip install agent-eval-skeleton` gives you the `agent-eval` command.
 
 ## Quickstart (60 seconds)
 
 ```bash
-git clone https://github.com/renzobanegass/agent-eval-skeleton && cd agent-eval-skeleton
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-
-agent-eval run --agent examples.toy_agent:ToyAgent --fixtures fixtures/ --report out/healthy
-# every fixture passes; exit code 0
+agent-eval demo --report out/demo
 ```
 
-That ran the suite against the reference agent in-process, no server. The
-report is in `out/healthy/report.md`, one transcript per fixture under
-`out/healthy/transcripts/`. Now restart with a planted bug:
+The scripted toy agent passes `doctor` and both fixtures. The second run
+plants a bug: it reports zeroes when metrics are unavailable. Open
+`out/demo/comparison.md` for the regression and the `healthy/` and `buggy/`
+subdirectories for the reports and transcripts. Omit `--report` to write to
+`./agent-eval-demo`. The demo uses `--judge none` and exits 0 when it catches
+the planted regression.
+
+To try the same agent over HTTP, start the server in one terminal:
 
 ```bash
-TOY_AGENT_BUG=unavailable_as_empty agent-eval run --agent examples.toy_agent:from_env --fixtures fixtures/ --report out/bug
-# exit code 1
-diff out/healthy/report.md out/bug/report.md
+python -m agent_eval.demo_agent
 ```
 
-The diff is a handful of lines and reads as the bug itself:
+In another terminal, with the same virtual environment active:
 
-```diff
--- [x] `rubric` outcome — expected refusal, observed refusal
-+- [ ] `rubric` outcome — expected refusal, observed final
--- [x] `rubric` final_not_contains:revenue 0 — final text: "Metrics for 2024-Q5 are unavailable (...)"
-+- [ ] `rubric` final_not_contains:revenue 0 — final text: '2024-Q5: revenue 0 across 0 orders.'
+```bash
+agent-eval doctor --agent-url http://127.0.0.1:8765
 ```
-
-The same suite runs over HTTP: `python -m examples.toy_agent --port 8765` in
-one terminal, `agent-eval run --agent-url http://127.0.0.1:8765 ...` in
-another. To use the harness against your own agent from another project,
-`pip install agent-eval-skeleton` gives you the `agent-eval` command and the
-library (the fixtures and examples stay in this repository; `pip install
-"git+https://github.com/renzobanegass/agent-eval-skeleton"` tracks main).
 
 ## Point it at your agent
 
@@ -505,7 +496,7 @@ run the suite against a live agent. Its README has the mapping table and the
 honest limits.
 
 ```bash
-pip install -e ".[dev,pydantic]"
+python -m pip install -e ".[dev,pydantic]"
 python -m examples.pydantic_ai_agent --port 8766
 agent-eval doctor --agent-url http://127.0.0.1:8766
 agent-eval run --agent-url http://127.0.0.1:8766 --fixtures fixtures/ --report out/pydantic-ai --no-llm-judge
@@ -515,23 +506,23 @@ agent-eval run --agent-url http://127.0.0.1:8766 --fixtures fixtures/ --report o
 a `StateGraph` whose `interrupt()` payloads become `approval` / `choice` /
 `question` cards and whose `Command(resume=...)` is the card's answer, with a
 scripted chat model by default and `LANGGRAPH_MODEL=anthropic:claude-sonnet-5-5`
-for a real one (`pip install -e ".[dev,langgraph]"`, then
+for a real one (`python -m pip install -e ".[dev,langgraph]"`, then
 `agent-eval run --agent examples.langgraph_agent:LangGraphAgent ...`).
 
 `examples/openai_agents_agent/` does the same on the OpenAI Agents SDK
-(`pip install -e ".[dev,openai-agents]"`, `python -m examples.openai_agents_agent --port 8767`):
+(`python -m pip install -e ".[dev,openai-agents]"`, `python -m examples.openai_agents_agent --port 8767`):
 a `needs_approval` tool's interruption becomes the `approval` card and the run
 resumes from `result.to_state()`; `OPENAI_AGENTS_MODEL=gpt-5` runs it live.
 
 `examples/crewai_agent/` does the same as a single-agent [CrewAI](https://docs.crewai.com)
-Crew (`pip install -e ".[dev,crewai]"`, `python -m examples.crewai_agent --port 8769`):
+Crew (`python -m pip install -e ".[dev,crewai]"`, `python -m examples.crewai_agent --port 8769`):
 a `before_tool_call` hook on `publish_report` is the `approval` card (CrewAI's own
 `human_input=True` is a review of the final answer, mapped to a `question` card and
 off by default), `ask_user` is a tool that blocks on the card, `refuse` is a tool with
 `result_as_answer=True`; `CREWAI_AGENT_MODEL=anthropic/claude-sonnet-5-5` runs it live.
 
 `examples/claude_agent_sdk_agent/` drives **Claude Code through the Claude Agent SDK**
-(`pip install -e ".[dev,agent-sdk]"`, `python -m examples.claude_agent_sdk_agent --port 8770`)
+(`python -m pip install -e ".[dev,agent-sdk]"`, `python -m examples.claude_agent_sdk_agent --port 8770`)
 on the user's subscription login, no API key: the fixtures' tools are an in-process
 MCP server (`@tool` + `create_sdk_mcp_server`) and the `can_use_tool` permission
 callback is the `approval` card, with Claude Code's `tool_use_id` as the `call_id`.
@@ -642,6 +633,7 @@ agent-eval run       --agent-url URL | --agent MODULE:ATTR  [--fixtures DIR] [--
                      [--repeat N] [--jobs N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output] [--summary-md FILE [--link URL]]
                      [--judge auto|none|api|claude-code|codex|claude-agent-sdk | --judge-cmd "CMD ARGS"]
+agent-eval demo      [--report DIR]
 agent-eval doctor    --agent-url URL | --agent MODULE:ATTR  [--header "Name: value"]...
 agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change] [--markdown [--out FILE] [--link URL]]

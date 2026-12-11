@@ -6,12 +6,22 @@ then what changes per framework.
 
 ## The flow
 
+Requires Python 3.11 or later. Start in an empty directory and check the
+version before creating the virtual environment:
+
 ```bash
-pip install agent-eval-skeleton           # or: uv tool install agent-eval-skeleton
+python3 --version                         # 3.11 or later
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install agent-eval-skeleton
+agent-eval demo
 agent-eval init --framework custom        # see below for the other frameworks
 agent-eval doctor --agent agent:agent
-agent-eval run --agent agent:agent --suite suites/default.yaml --report out/baseline
+agent-eval run --agent agent:agent --suite suites/default.yaml --report out/baseline --judge none
 ```
+
+`demo` runs offline and writes `agent-eval-demo/comparison.md` along with
+the healthy and buggy reports and their transcripts. Pass `--report DIR` to
+choose another output directory.
 
 `init` prints the files it wrote and the command to run next:
 
@@ -74,6 +84,10 @@ on answers, the status enum); [adapters.md](adapters.md) explains each seam.
 
 ### `http`: a service that already speaks the contract
 
+To try the bundled toy agent, start it with `python -m agent_eval.demo_agent`
+in one terminal, then run `agent-eval doctor --agent-url http://127.0.0.1:8765`
+in another with the same virtual environment active.
+
 No `agent.py`. Every command takes `--agent-url http://127.0.0.1:8765`; change
 the URL in `AGENT_EVAL.md` and the workflow if your service listens elsewhere.
 The workflow's "Start the agent" step fails with a `TODO` message until you
@@ -84,7 +98,7 @@ which rule an implementation breaks.
 ### `pydantic-ai`
 
 ```bash
-pip install "agent-eval-skeleton[pydantic]"
+python -m pip install "agent-eval-skeleton[pydantic]"
 agent-eval init --framework pydantic-ai
 ```
 
@@ -99,7 +113,7 @@ agent is built on the first run, so `python -c "import agent"` needs no key.
 ### `langgraph`
 
 ```bash
-pip install "agent-eval-skeleton[langgraph]" langchain langchain-anthropic   # or your provider's package
+python -m pip install "agent-eval-skeleton[langgraph]"
 agent-eval init --framework langgraph
 ```
 
@@ -109,13 +123,15 @@ agent-eval init --framework langgraph
 is the answer, a `refuse` tool call ends the graph as `refusal`. Each tool
 execution is memoised by `tool_call_id` because LangGraph replays the node
 after a resume; the `interrupt()` itself is never skipped (LangGraph matches
-them by order). `TODO`: `MODEL` (`LANGGRAPH_MODEL`, an `init_chat_model`
-string; needs the `langchain` package), `INSTRUCTIONS`, the tools.
+them by order). The scripted model runs the first fixture offline. To use a
+real model, set `LANGGRAPH_MODEL` to an `init_chat_model` string and install
+`langchain` and the provider's integration. Edit `INSTRUCTIONS` and the tools
+when connecting your agent.
 
 ### `openai-agents`
 
 ```bash
-pip install "agent-eval-skeleton[openai-agents]"
+python -m pip install "agent-eval-skeleton[openai-agents]"
 agent-eval init --framework openai-agents
 ```
 
@@ -124,9 +140,10 @@ into an `approval` card (`state.approve` / `state.reject` on `result.to_state()`
 binds the `ask_user` tool to `choice` / `question` cards through the run
 context, and reads `tool_call` / `tool_result` from `RunHooks` as tools run (not
 from `result.new_items`, which repeats the run after a resume). A structured
-`Reply(kind="final" | "refusal")` output is the terminal event. `TODO`: `MODEL`
-(`OPENAI_AGENTS_MODEL`), `INSTRUCTIONS`, the tools. `OPENAI_API_KEY` is read by
-the SDK on the first run.
+`Reply(kind="final" | "refusal")` output is the terminal event. The first
+fixture runs on a scripted model with tracing disabled. Set
+`OPENAI_AGENTS_MODEL` and `OPENAI_API_KEY` to use a real model. Edit
+`INSTRUCTIONS` and the tools when connecting your agent.
 
 ### `claude-code` and `codex`
 

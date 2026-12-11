@@ -59,7 +59,14 @@ def test_sdist_and_wheel_carry_fixtures_tests_and_type_marker(tmp_path: Path) ->
 
     templates = {f"agent_eval/templates/{n}" for n in template_names()}
     assert templates and templates <= names, "the sdist must carry the `init` templates"
+    demo_files = {
+        "agent_eval/demo_agent.py",
+        "agent_eval/demo_fixtures/refuse_unavailable_data.yaml",
+        "agent_eval/demo_fixtures/summary_happy_path.yaml",
+    }
+    assert demo_files <= names
     with zipfile.ZipFile(wheel) as whl:
+        assert demo_files <= set(whl.namelist())
         assert "agent_eval/py.typed" in whl.namelist()
         assert templates <= set(whl.namelist()), "the wheel must carry the `init` templates"
 
