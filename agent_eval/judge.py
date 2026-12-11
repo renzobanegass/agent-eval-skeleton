@@ -27,6 +27,7 @@ import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from hashlib import sha256
 from typing import Any, Protocol
 
 import requests
@@ -773,6 +774,22 @@ def select_judges(
         raise ValueError(f"--judge {choice} needs the {binary!r} command on PATH")
     judges.append(CommandJudge(JUDGE_COMMANDS[preset], label=preset))
     return judges
+
+
+def judge_configuration(judge: Judge) -> dict[str, Any]:
+    """Effective settings for comparability, excluding credentials and raw commands."""
+    config: dict[str, Any] = {"name": judge.name}
+    if isinstance(judge, (LlmJudge, OpenAICompatibleJudge, AgentSdkJudge)):
+        config["model"] = judge.model
+    if isinstance(judge, (LlmJudge, OpenAICompatibleJudge, AgentSdkJudge, CommandJudge)):
+        config["max_evidence_chars"] = judge.max_evidence_chars
+    if isinstance(judge, (LlmJudge, OpenAICompatibleJudge, CommandJudge)):
+        config["timeout"] = judge.timeout
+    if isinstance(judge, OpenAICompatibleJudge):
+        config["endpoint_sha256"] = sha256(judge.url.encode()).hexdigest()
+    if isinstance(judge, CommandJudge):
+        config["command_sha256"] = sha256(shlex.join(judge.command).encode()).hexdigest()
+    return config
 
 
 def _key_from(environ: Mapping[str, str], variable: str, flag: str) -> str:

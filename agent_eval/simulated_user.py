@@ -13,6 +13,8 @@ from typing import Any
 
 from agent_eval.fixtures import CardBinding
 
+SCRIPTED_POLICY_VERSION = 1
+
 
 @dataclass(frozen=True)
 class Decision:

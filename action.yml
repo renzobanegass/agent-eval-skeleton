@@ -59,6 +59,22 @@ inputs:
     description: Run each fixture N times (`--repeat`).
     required: false
     default: "1"
+  pass-k:
+    description: Comma-separated trial counts for pass^k reporting (`--pass-k`).
+    required: false
+    default: ""
+  gate-pass-k:
+    description: Gate the baseline comparison on a drop in pass^K (`--gate-pass-k`).
+    required: false
+    default: ""
+  max-pass-k-drop:
+    description: Maximum allowed absolute pass^K drop (`--max-pass-k-drop`).
+    required: false
+    default: ""
+  min-trials:
+    description: Minimum trials per fixture in each report (`--min-trials`).
+    required: false
+    default: ""
   strict:
     description: Count `partial` as failing (`--strict`), in the run's exit code and in the comment.
     required: false
@@ -169,6 +185,7 @@ runs:
         JUDGE: ${{ inputs.judge }}
         JUDGE_KEY_ENV: ${{ inputs.judge-key-env }}
         REPEAT: ${{ inputs.repeat }}
+        PASS_K: ${{ inputs.pass-k }}
         STRICT: ${{ inputs.strict }}
         TIMEOUT: ${{ inputs.timeout }}
         REPORT_DIR: ${{ inputs.report-dir }}
@@ -181,6 +198,9 @@ runs:
         rm -f "$tmp/run.json" "$tmp/compare.json" "$tmp/comment.md"
         args=(run --report "$REPORT_DIR" --judge "$JUDGE" --repeat "$REPEAT" --timeout "$TIMEOUT")
         args+=(--json --summary-md "$tmp/comment.md" --link "$RUN_URL")
+        if [ -n "$PASS_K" ]; then
+          args+=(--pass-k "$PASS_K")
+        fi
         if [ -n "$AGENT_URL" ]; then
           args+=(--agent-url "$AGENT_URL")
         elif [ -n "$AGENT" ]; then
@@ -217,6 +237,9 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         BASELINE: ${{ inputs.baseline }}
+        GATE_PASS_K: ${{ inputs.gate-pass-k }}
+        MAX_PASS_K_DROP: ${{ inputs.max-pass-k-drop }}
+        MIN_TRIALS: ${{ inputs.min-trials }}
         STRICT: ${{ inputs.strict }}
         REPORT_DIR: ${{ inputs.report-dir }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -233,12 +256,21 @@ runs:
         if [ "$STRICT" = "true" ]; then
           args+=(--strict)
         fi
+        if [ -n "$GATE_PASS_K" ]; then
+          args+=(--gate-pass-k "$GATE_PASS_K")
+        fi
+        if [ -n "$MAX_PASS_K_DROP" ]; then
+          args+=(--max-pass-k-drop "$MAX_PASS_K_DROP")
+        fi
+        if [ -n "$MIN_TRIALS" ]; then
+          args+=(--min-trials "$MIN_TRIALS")
+        fi
         python -m agent_eval "${args[@]}" > "$tmp/compare.json"
         code=$?
         cat "$tmp/compare.json"
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         if [ "$code" -ge 2 ]; then
-          echo "::error::agent-eval compare exited $code (unreadable baseline or identity mismatch); the job fails at the gate step"
+          echo "::error::agent-eval compare exited $code (invalid input or incomparable reports); the job fails at the gate step"
         fi
 
     - name: Collect outputs and the step summary
@@ -322,6 +354,9 @@ runs:
         COMPARE_CODE: ${{ steps.compare.outputs.exit-code }}
         REGRESSIONS: ${{ steps.collect.outputs.regressions }}
         BASELINE: ${{ inputs.baseline }}
+        GATE_PASS_K: ${{ inputs.gate-pass-k }}
+        MAX_PASS_K_DROP: ${{ inputs.max-pass-k-drop }}
+        MIN_TRIALS: ${{ inputs.min-trials }}
         FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
       run: |
         set -uo pipefail

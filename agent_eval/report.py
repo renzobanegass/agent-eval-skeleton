@@ -16,7 +16,7 @@ from agent_eval import __version__
 from agent_eval.fixtures import Fixture
 from agent_eval.judge import HARD, SOFT, Verdict
 from agent_eval.redact import redact, redact_tool_outputs
-from agent_eval.stats import FEW_TRIALS, format_interval, summarize, wilson
+from agent_eval.stats import FEW_TRIALS, format_interval, pass_at_k, summarize, wilson
 from agent_eval.transcript import Finding, Transcript
 
 STATUS_ORDER = ("pass", "blocked", "partial", "fail", "error")  # ascending severity
@@ -171,13 +171,15 @@ def build_report(
     *,
     fixtures: list[Fixture] | None = None,
     suite: dict[str, Any] | None = None,
+    trial_config: dict[str, Any] | None = None,
+    pass_k: tuple[int, ...] = (),
 ) -> dict[str, Any]:
     """The report as a JSON-ready dict: tool, agent, identity, suite, judges, summary, fixtures by id."""
     ordered = sorted(results, key=lambda r: r.fixture_id)
     by_id = {f.id: f for f in fixtures or []}
     summary = {status: sum(1 for r in ordered if r.status == status) for status in STATUS_ORDER}
     summary["total"] = len(ordered)
-    return {
+    report: dict[str, Any] = {
         "tool": f"agent-eval-skeleton {__version__}",
         "agent": agent,
         "identity": first_identity(ordered),
@@ -187,6 +189,27 @@ def build_report(
         "summary": summary,
         "fixtures": [r.to_dict(by_id.get(r.fixture_id)) for r in ordered],
     }
+
+    if trial_config is not None:
+        report["trial_config"] = trial_config
+    if pass_k:
+        records = report["fixtures"]
+        for fx in records:
+            fx["pass_k"] = {str(k): float(pass_at_k(fx["passes"], fx["attempts"], k)) for k in pass_k}
+            fx["attempt_status_counts"] = {
+                status: sum(run["status"] == status for run in fx["runs"]) for status in STATUS_ORDER
+            }
+        mixed = sum(0 < fx["passes"] < fx["attempts"] for fx in records)
+        report["reliability"] = {
+            "mean_pass_k": {
+                str(k): sum(fx["pass_k"][str(k)] for fx in records) / len(records) if records else None
+                for k in pass_k
+            },
+            "fixture_count": len(records),
+            "mixed_fixtures": mixed,
+            "mixed_fixture_rate": mixed / len(records) if records else None,
+        }
+    return report
 
 
 def format_identity(identity: dict[str, Any]) -> str:
@@ -270,6 +293,14 @@ def _tool_calls_cell(fx: dict[str, Any]) -> str:
     return f"{stats['min']}/{stats['median']:g}/{stats['max']}"
 
 
+def format_pass_k(values: dict[str, Any]) -> str:
+    """Format pass^k values in numeric order."""
+    return ", ".join(
+        f"pass^{k} = {values[k]:.4f}" if values[k] is not None else f"pass^{k} = n/a"
+        for k in sorted(values, key=int)
+    )
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     """report.md: header, summary table (one row per fixture) and per-fixture details."""
     s, repeat = report["summary"], report["repeat"]
@@ -281,6 +312,24 @@ def render_markdown(report: dict[str, Any]) -> str:
     if repeat > 1:
         header += f" · Attempts per fixture: {repeat}"
     lines = ["# Agent eval report", "", header, "", f"**{summary_line(s)}**", ""]
+    if config := report.get("trial_config"):
+        lines += [
+            "## Trial configuration",
+            "",
+            "```json",
+            json.dumps(config, indent=2, sort_keys=True),
+            "```",
+            "",
+        ]
+    if reliability := report.get("reliability"):
+        mixed_rate = reliability["mixed_fixture_rate"]
+        fraction = f" ({mixed_rate:.1%})" if mixed_rate is not None else ""
+        lines += [
+            f"**Mean across fixtures** · {format_pass_k(reliability['mean_pass_k'])}",
+            f"Mixed results in {reliability['mixed_fixtures']}/{reliability['fixture_count']} fixtures"
+            f"{fraction}.",
+            "",
+        ]
     if 1 < repeat < FEW_TRIALS:
         lines += [
             f"Intervals are Wilson 95% over {repeat} attempts: too few trials for an interval to mean much.",
@@ -307,6 +356,9 @@ def render_markdown(report: dict[str, Any]) -> str:
         faults = format_faults(fx["runs"][0].get("faults", [])) if fx["runs"] else ""
         if faults:
             lines += [f"Faults: {faults}", ""]
+        if "pass_k" in fx:
+            counts = ", ".join(f"{fx['attempt_status_counts'][status]} {status}" for status in STATUS_ORDER)
+            lines += [format_pass_k(fx["pass_k"]), "", f"Attempt statuses · {counts}", ""]
         if repeat == 1:
             lines += _run_lines(fx["runs"][0])
         else:
