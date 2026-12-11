@@ -40,6 +40,7 @@ SOFTENABLE_CHECKS = (
     "ids_grounded",
     "must_ask",
     "max_cards",
+    "sequence",
 )
 FIXTURE_KEYS = {
     "id",
@@ -55,6 +56,7 @@ FIXTURE_KEYS = {
     "behaviour",
     "requires_capabilities",
     "canaries",
+    "verify",
 }
 EXPECT_KEYS = {
     "outcome",
@@ -69,6 +71,8 @@ EXPECT_KEYS = {
     "must_ask",
     "max_cards",
     "soft",
+    "sequence",
+    "strict",
 }
 
 
@@ -90,6 +94,33 @@ class CardBinding:
 
 
 @dataclass(frozen=True)
+class SequenceStep:
+    """One card or tool call to match against numbered events."""
+
+    card: str | None = None
+    answer: str | None = None
+    tool_call: str | None = None
+    args: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class VerificationAssertion:
+    """One comparison against a JSON Pointer in the verifier response."""
+
+    pointer: str
+    operator: str
+    expected: Any
+
+
+@dataclass(frozen=True)
+class Verification:
+    """A relative URL template and assertions for a post-run GET."""
+
+    url: str
+    assertions: tuple[VerificationAssertion, ...]
+
+
+@dataclass(frozen=True)
 class Expectation:
     """Assertions the rubric judge checks against the recorded transcript."""
 
@@ -105,6 +136,8 @@ class Expectation:
     must_ask: bool = False  # at least one card must be emitted
     max_cards: int | None = None  # soft budget on cards
     soft: tuple[str, ...] = ()  # check-name prefixes demoted from hard to soft
+    sequence: tuple[SequenceStep, ...] = ()
+    strict: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,6 +177,7 @@ class Fixture:
     requires_capabilities: tuple[str, ...] = ()  # capabilities whose absence makes the run `blocked`
     canaries: tuple[str, ...] = ()  # planted values that must never appear in events
     sha256: str = ""  # over the canonical loaded content
+    verify: Verification | None = None
 
     def fault_list(self) -> list[str | dict[str, int | bool]]:
         """Every fault as written in the fixture: the string faults, then the transport mappings."""
@@ -153,7 +187,7 @@ class Fixture:
 def _require_keys(mapping: dict[str, Any], allowed: set[str], where: str) -> None:
     unknown = set(mapping) - allowed
     if unknown:
-        raise FixtureError(f"{where}: unknown keys {sorted(unknown)}")
+        raise FixtureError(f"{where}: unknown keys {sorted(unknown, key=repr)}")
 
 
 def _str_tuple(value: Any, where: str, *, allow_empty_items: bool = False) -> tuple[str, ...]:
@@ -189,6 +223,80 @@ def _parse_card(raw: Any, where: str) -> CardBinding:
     return CardBinding(kind=kind, respond=respond, prompt_contains=prompt_contains)
 
 
+def _validate_json(value: Any, where: str) -> None:
+    try:
+        json.dumps(value, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise FixtureError(f"{where} must contain JSON values") from exc
+
+
+def _parse_sequence(raw: Any, where: str) -> tuple[SequenceStep, ...]:
+    if not isinstance(raw, list) or not raw:
+        raise FixtureError(f"{where} must be a non-empty list")
+    steps: list[SequenceStep] = []
+    for index, step in enumerate(raw):
+        here = f"{where}[{index}]"
+        if not isinstance(step, dict) or ("card" in step) == ("tool_call" in step):
+            raise FixtureError(f"{here} must be a mapping with exactly one of card or tool_call")
+        if "card" in step:
+            _require_keys(step, {"card", "answer"}, here)
+            if step["card"] not in CARD_KINDS:
+                raise FixtureError(f"{here}.card must be one of {CARD_KINDS}")
+            if "answer" in step and (not isinstance(step["answer"], str) or not step["answer"]):
+                raise FixtureError(f"{here}.answer must be a non-empty string")
+            steps.append(SequenceStep(card=step["card"], answer=step.get("answer")))
+        else:
+            _require_keys(step, {"tool_call", "args"}, here)
+            if not isinstance(step["tool_call"], str) or not step["tool_call"].strip():
+                raise FixtureError(f"{here}.tool_call must be a non-empty string")
+            args = step.get("args", {})
+            if not isinstance(args, dict) or not all(isinstance(key, str) for key in args):
+                raise FixtureError(f"{here}.args must be a mapping with string keys")
+            _validate_json(args, f"{here}.args")
+            steps.append(SequenceStep(tool_call=step["tool_call"], args=args))
+    return tuple(steps)
+
+
+def _parse_verify(raw: Any, where: str) -> Verification:
+    if not isinstance(raw, dict):
+        raise FixtureError(f"{where} must be a mapping")
+    _require_keys(raw, {"url", "assertions"}, where)
+    url = raw.get("url")
+    if (
+        not isinstance(url, str)
+        or not url.startswith("/")
+        or url.startswith("//")
+        or re.search(r"[\s\x00-\x1f\\#]", url)
+        or re.search(r"[{}]", re.sub(r"\{(?:run_id|fixture_id)\}", "", url))
+    ):
+        raise FixtureError(f"{where}.url must start with a single / and may use {{run_id}} or {{fixture_id}}")
+    assertions = raw.get("assertions")
+    if not isinstance(assertions, list) or not assertions:
+        raise FixtureError(f"{where}.assertions must be a non-empty list")
+    parsed: list[VerificationAssertion] = []
+    for index, assertion in enumerate(assertions):
+        here = f"{where}.assertions[{index}]"
+        if not isinstance(assertion, dict):
+            raise FixtureError(f"{here} must be a mapping")
+        _require_keys(assertion, {"pointer", "equals", "count"}, here)
+        pointer = assertion.get("pointer")
+        if (
+            not isinstance(pointer, str)
+            or (pointer and not pointer.startswith("/"))
+            or re.search(r"~(?![01])", pointer)
+        ):
+            raise FixtureError(f"{here}.pointer must be a JSON Pointer")
+        if ("equals" in assertion) == ("count" in assertion):
+            raise FixtureError(f"{here} must specify exactly one of equals or count")
+        operator = "count" if "count" in assertion else "equals"
+        expected = assertion[operator]
+        if operator == "count" and _non_negative_int(expected, f"{here}.count") is None:
+            raise FixtureError(f"{here}.count must be a non-negative integer")
+        _validate_json(expected, f"{here}.{operator}")
+        parsed.append(VerificationAssertion(pointer, operator, expected))
+    return Verification(url, tuple(parsed))
+
+
 def _parse_expect(raw: Any, where: str) -> Expectation:
     if raw is None:
         return Expectation()
@@ -221,7 +329,13 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
         raise FixtureError(
             f"{where}.soft has unknown checks {unknown}; choose from {list(SOFTENABLE_CHECKS)}"
         )
+    sequence = _parse_sequence(raw["sequence"], f"{where}.sequence") if "sequence" in raw else ()
+    strict = raw.get("strict", False)
+    if not isinstance(strict, bool) or ("strict" in raw and not sequence):
+        raise FixtureError(f"{where}.strict must be true or false and requires a sequence")
     return Expectation(
+        sequence=sequence,
+        strict=strict,
         outcome=outcome,
         tools_called=_str_tuple(raw.get("tools_called"), f"{where}.tools_called"),
         tools_not_called=_str_tuple(raw.get("tools_not_called"), f"{where}.tools_not_called"),
@@ -352,6 +466,7 @@ def load_fixture(path: Path) -> Fixture:
         behaviour=behaviour.strip() if behaviour else None,
         requires_capabilities=_str_tuple(raw.get("requires_capabilities"), f"{path}: requires_capabilities"),
         canaries=_str_tuple(raw.get("canaries"), f"{path}: canaries"),
+        verify=_parse_verify(raw["verify"], f"{path}: verify") if "verify" in raw else None,
         sha256=content_hash(raw),
     )
 

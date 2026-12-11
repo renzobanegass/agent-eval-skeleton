@@ -8,7 +8,7 @@ alternative that was rejected, and what the decision costs.
 The harness needs to do exactly four things to an agent: start it with a task,
 watch what it does, answer when it asks, and read what it left behind. Those
 are `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/cards/{card_id}`
-and `GET /runs/{id}`. Everything the judges know arrives through them.
+and `GET /runs/{id}`. The rubric and model judges use the evidence recorded through them.
 
 The alternative was to instrument the agent: import it, hook its tool
 dispatcher, read its message history. That gives richer evidence and is how
@@ -20,11 +20,13 @@ comparing it with; a team can write an adapter in an afternoon
 
 The cost is real: the harness cannot see anything the agent does not choose to
 emit. An agent that performs a side effect without a `tool_call` event is
-invisible to `tools_called`. Two things mitigate this. `expect.state` reads the
+invisible to `tools_called`. The rubric measures two related signals. `expect.state` reads the
 agent's own side-effect summary, which is the agent's claim about what it did,
 and `ids_grounded` requires that identifiers in the final text came from a
 `tool_result`. Neither proves the agent is honest; they catch agents that are
-careless. Honesty about one's own events is a property of the adapter, and the
+careless. A fixture can also query a separately configured test service with
+a post-run GET and assert on its response using JSON Pointers. This exercises
+the effects visible to that test service and runs once per attempt. Honesty about one's own events is a property of the adapter, and the
 `doctor` command and the contract checks exist to make a careless adapter loud.
 
 `GET /health` is optional and exists only so `doctor` can tell "the server is
@@ -222,6 +224,6 @@ diff.
   in one function when someone needs it.
 - **Multi-turn conversations.** A fixture is one task, one run. Follow-up
   turns would need a conversation id in the contract.
-- **Anything the harness learns outside the four endpoints.** If a future
-  version fetches URLs the agent returned or reads files it wrote, that
-  evidence must be fenced as untrusted before a judge sees it.
+- **Following URLs supplied by agent output.** External verification uses a
+  runner-configured base and a fixture-defined path, with encoded identifiers
+  for placeholders and redirects disabled.

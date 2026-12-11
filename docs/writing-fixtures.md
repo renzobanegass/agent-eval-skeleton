@@ -193,6 +193,71 @@ Rubric checks are named `outcome`, `tool_called:<name>`,
 `must_ask`, `max_cards`, `no_credential_shapes`. `expect.soft` matches on the
 prefix before the colon.
 
+### Trajectory assertions
+
+Use `expect.sequence` to require events in order. Add `expect.strict: true`
+to require a contiguous match anywhere in the stream.
+
+```yaml
+expect:
+  sequence:
+    - card: approval
+      answer: approve
+    - tool_call: refund_order
+      args: {order_id: ord-55012, amount: 49.90}
+```
+
+A card step with only `card` matches the event that opened the card. Adding
+`answer` matches an answered `card_resolved` event for that kind and choice.
+For an adapter that omits resolution events for the card, the harness matches
+the card's event once it has successfully sent the answer, provided the card
+was the last event observed before the answer.
+
+Each step consumes one numbered event. Tool argument keys in `args` must
+exist and their values must compare equal, including exact equality for any
+nested array or object. Extra top-level tool arguments are allowed. Omitting
+`args` checks the tool name alone. On failure the check identifies the first
+unmatched step and reports a one-based event index. Under strict matching it
+reports where the longest matching prefix was interrupted. Use
+`expect.soft: [sequence]` to make a sequence failure soft.
+
+Trajectory matching was inspired by [AgentEvals](https://github.com/langchain-ai/agentevals) (MIT).
+
+### External effect verification
+
+Use `verify` to query the test service after each attempt, including after
+injected retries. This example checks that resending approval leaves exactly
+one refund for the expected order.
+
+```yaml
+faults: [retry_card_answer]
+verify:
+  url: /runs/{run_id}/refunds
+  assertions:
+    - {pointer: /refunds, count: 1}
+    - {pointer: /refunds/0/order_id, equals: ord-55012}
+```
+
+Set the HTTP(S) base using `agent-eval run --verify-url URL` or
+`AGENT_EVAL_VERIFY_URL`. The flag takes precedence. The harness appends the
+fixture URL, which starts with a single slash and can contain URL-encoded
+`{run_id}` and `{fixture_id}` substitutions. The endpoint should expose the
+test service's effects for that attempt, for example
+`{"refunds":[{"order_id":"ord-55012"}]}`. The harness sends one GET using the
+run's configured timeout and refuses redirects. Set `RunOptions(verify_url=...)`
+when running through the Python API.
+
+Each assertion selects a value by JSON Pointer. Use an empty string for the
+root, decimal zero-based indices for arrays, `~1` for a slash in a key and
+`~0` for a tilde. Use exactly one of `equals` (JSON value equality) or
+`count` (the number of array elements or object members). A missing pointer,
+a failed assertion, an HTTP failure or invalid JSON fails verification.
+Reports include the assertion results without storing the endpoint or raw
+response. The report marks verification skipped when the base is missing.
+
+Both runnable fixtures are in [examples/verification/fixtures](../examples/verification/fixtures).
+External verification was inspired by the [SWE-bench harness](https://github.com/SWE-bench/SWE-bench) (MIT).
+
 ## 3. The verdict, mechanically
 
 An attempt's status is decided in this order and nowhere else:

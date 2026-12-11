@@ -111,6 +111,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_target(run)
     _add_source(run)
     run.add_argument("--report", type=Path, default=Path("out"), help="output directory")
+    run.add_argument(
+        "--verify-url", help="base URL for fixture verifier GETs (default: AGENT_EVAL_VERIFY_URL)"
+    )
     run.add_argument("--timeout", type=float, default=30.0, help="seconds to wait per run")
     run.add_argument(
         "--repeat", type=int, default=1, metavar="N", help="run each fixture N times (default 1)"
@@ -384,7 +387,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     if off_line:
         print(off_line, file=sys.stderr if args.json else sys.stdout)
     results = run_suite(
-        agent, fixtures, judges, RunOptions(timeout=args.timeout), repeat=args.repeat, jobs=args.jobs
+        agent,
+        fixtures,
+        judges,
+        RunOptions(
+            timeout=args.timeout, verify_url=args.verify_url or os.environ.get("AGENT_EVAL_VERIFY_URL")
+        ),
+        repeat=args.repeat,
+        jobs=args.jobs,
     )
     report = build_report(
         results,
