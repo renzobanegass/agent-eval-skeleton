@@ -82,20 +82,32 @@ action's setup and use whatever `python` is on `PATH`.
 | `judge` | `none` | model judge for `judge.question`: `none`, `api`, `openai`, `groq`, `gemini`, `openrouter`, `ollama`, `claude-code`, `codex`, `claude-agent-sdk`, `auto` ([judges.md](judges.md)); export the key in the step's `env` |
 | `judge-key-env` | | variable holding the judge's bearer key (`--judge-key-env`) |
 | `repeat` | `1` | run each fixture N times (`--repeat`) |
-| `pass-k` | (empty) | comma-separated trial counts for pass^k reporting |
-| `gate-pass-k` | (empty) | check the baseline for a drop in pass^K |
-| `max-pass-k-drop` | (empty) | maximum allowed absolute drop (defaults to zero when gated) |
-| `min-trials` | (empty) | minimum trials per fixture per report (defaults to K when gated) |
+| `pass-k` | (empty) | comma-separated trial counts for pass^k reporting (since next release) |
+| `gate-pass-k` | (empty) | check the baseline for a drop in pass^K (since next release) |
+| `max-pass-k-drop` | (empty) | maximum allowed absolute drop (defaults to zero when gated) (since next release) |
+| `min-trials` | (empty) | minimum trials per fixture per report (defaults to K when gated) (since next release) |
 | `strict` | `false` | count `partial` as failing (`--strict`), in the exit code and in the comment |
 | `timeout` | `30` | seconds to wait per run (`--timeout`) |
 | `report-dir` | `agent-eval-out` | where `report.json`, `report.md` and the transcripts go, relative to `working-directory` |
 | `python-version` | `3.12` | for `actions/setup-python`; `""` skips it |
 | `install` | | pip requirement(s) to install instead of the action's own checkout (`pip install <action path>`, which pins the harness to the ref you `uses:`), e.g. `agent-eval-skeleton==0.6.0` |
-| `comment` | `true` | post or update the one pull-request comment marked `<!-- agent-eval -->` |
+| `comment` | `true` | post or update a pull-request comment |
+| `comment-key` | (empty) | stable suite key for the pull-request comment, derived from `artifact-name` when empty (since next release) |
+| `allow-removed` | `false` | permit removal of baseline-passing fixtures without counting them as regressions (since next release) |
 | `fail-on-regression` | `true` | fail the job on a regression (with `baseline`) or on a failing fixture (without); `false` never fails the job because of fixture results, read the outputs instead. A usage error (`run` or `compare` exiting 2) fails the job either way |
 | `artifact` | `true` | upload `report-dir` as a workflow artifact |
 | `artifact-name` | `agent-eval-report` | name of that artifact; make it unique when one workflow uses the action more than once |
 | `working-directory` | `.` | where the commands run; `suite`, `fixtures`, `baseline` and `report-dir` are relative to it |
+
+Inputs marked “since next release” require an action ref that contains them.
+The examples above use the released `v0.6.0` tag.
+
+Starting with the next release, each suite gets its own comment. Set a unique,
+stable `artifact-name` for each suite or choose a `comment-key` to keep the
+comment associated with the suite when the artifact name changes. The default
+`agent-eval-report` suite adopts the legacy comment when `comment-key` is empty.
+The action clears generated evidence from `report-dir` before running and
+uploads it only after the current invocation produces a report.
 
 ## Outputs
 
@@ -163,9 +175,10 @@ Regressions: `answer-retried-after-drop`, `publish-conflicting-retry`, `publish-
 ```
 
 The `Change` column reads `regression`, `improvement`, `changed` (one failing
-status to another), `new`, `new (regression)` or `removed`; a fixture whose
-definition changed since the baseline (different `sha256`) is noted as not
-comparable, and a baseline from a different agent identity is flagged at the
+status to another), `new`, `new (regression)`, `removed` or
+`removed (regression)`. A fixture whose definition changed since the baseline
+(different `sha256`) is noted as not comparable, and a baseline from a
+different agent identity is flagged at the
 top (`compare` still exits `2` in that case, and so does the job, because a
 green diff between two different agents is not a regression test). When both
 reports repeated every fixture, a `Δ pass rate (95%)` column carries the
@@ -180,6 +193,7 @@ the table has `Status` and `Checks` (passed/total) columns instead.
 |---|---|
 | `baseline` given, no regression (even if a fixture failing in the baseline still fails) | passes |
 | `baseline` given, a regression | fails, unless `fail-on-regression: false` |
+| a baseline-passing fixture is removed (since next release) | fails, unless `allow-removed: true` or `fail-on-regression: false` |
 | no `baseline`, every fixture passes (or only `partial` without `strict`) | passes |
 | no `baseline`, a fixture fails | fails, unless `fail-on-regression: false` |
 | `run` or `compare` exits `2` (bad `agent`, unreadable suite or baseline, incomparable reports) | fails regardless |
@@ -200,6 +214,7 @@ instead of the checkout when you prefer a wheel.
 the environment the runner provides (`RUNNER_TEMP`, `GITHUB_OUTPUT`,
 `GITHUB_STEP_SUMMARY`, the inputs as `env:`) against the toy agent and the
 repository's baseline, for the healthy agent, the buggy one, a missing
-`agent` input and an unreadable baseline. The JavaScript of the comment step is
-the only part that needs GitHub; `.github/workflows/action-selftest.yml`
-exercises it on every pull request of this repository.
+`agent` input and an unreadable baseline. When Node is available, the tests run
+the comment script against stubbed GitHub APIs.
+`.github/workflows/action-selftest.yml` exercises the action on every pull
+request of this repository.

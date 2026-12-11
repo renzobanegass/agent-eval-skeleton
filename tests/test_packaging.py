@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import yaml
 
 import agent_eval
 from agent_eval.init import template_names
@@ -53,6 +54,7 @@ def test_sdist_and_wheel_carry_fixtures_tests_and_type_marker(tmp_path: Path) ->
         header = pkg_info.read().decode("utf-8")
     assert f"Version: {agent_eval.__version__}" in header
     assert "tests/conftest.py" in names
+    assert {"action.yml", "docs/github-action.md"} <= names
     assert "agent_eval/py.typed" in names
     shipped = {p.name for p in (ROOT / "fixtures").glob("*.yaml")}
     assert shipped and {f"fixtures/{n}" for n in shipped} <= names
@@ -116,3 +118,16 @@ def test_coverage_claims_in_readme_and_docs_track_the_enforced_floor() -> None:
     assert ts_claim and ts_total and ts_floor, "the TypeScript kit coverage must be stated in all three"
     for number in (float(ts_claim.group(1)), float(ts_total.group(1))):
         assert abs(number - (int(ts_floor.group(1)) + 2)) <= 3, f"{number}% is stale vs vitest.config.ts"
+
+
+def test_action_input_docs_match_metadata_and_mark_unreleased_inputs() -> None:
+    action_inputs = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))["inputs"]
+    docs = (ROOT / "docs" / "github-action.md").read_text(encoding="utf-8")
+    table = docs.split("## Inputs\n", 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(r"^\| `([\w-]+)` \|(.+)$", table, re.MULTILINE)
+    assert len(rows) == len(action_inputs)
+    assert {name for name, _ in rows} == set(action_inputs)
+    if "agent-eval-skeleton@v0.6.0" in docs:
+        since_next_release = {name for name, row in rows if "since next release" in row}
+        assert {"pass-k", "gate-pass-k", "max-pass-k-drop", "min-trials"} <= since_next_release
+        assert {"comment-key", "allow-removed"} & set(action_inputs) <= since_next_release

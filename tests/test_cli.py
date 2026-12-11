@@ -278,11 +278,13 @@ def test_compare_flags_regressions_only() -> None:
     assert "| b | pass | fail | regression |" in text and "| k | pass | blocked | regression |" in text
     assert "| c | fail | pass | improvement |" in text
     assert "new fixture `new_ok`: pass" in text and "new fixture `new_bad`: partial (regression)" in text
-    assert "removed fixture `gone` (was pass)" in text and "Δ" not in text
+    assert "removed fixture `gone` (was pass) (regression)" in text and "Δ" not in text
     assert not compare_reports(
         base, report_dict({"a": "pass", "b": "pass", "c": "pass", "gone": "pass", "k": "pass"})
     )[1]
-    assert not compare_reports(base, report_dict({"a": "pass", "b": "pass", "c": "fail", "k": "pass"}))[1]
+    removed = report_dict({"a": "pass", "b": "pass", "c": "fail", "k": "pass"})
+    assert compare_reports(base, removed)[1]
+    assert not compare_reports(base, removed, allow_removed=True)[1]
     lines, regressed = compare_reports(base, base)
     assert not regressed and lines == ["No status changes across 5 fixture(s)."]
     changed = report_dict({"a": "pass"}, sha={"a": "b" * 64})

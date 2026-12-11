@@ -206,6 +206,9 @@ def build_parser() -> argparse.ArgumentParser:
     compare = sub.add_parser("compare", help="diff two report.json files; exit 1 on any regression")
     compare.add_argument("baseline", type=Path)
     compare.add_argument("current", type=Path)
+    compare.add_argument(
+        "--allow-removed", action="store_true", help="allow removal of baseline-passing fixtures"
+    )
     compare.add_argument("--gate-pass-k", type=int, metavar="K", help="gate on a drop in pass^K")
     compare.add_argument("--max-pass-k-drop", metavar="D", help="allowed absolute drop in [0, 1] (default 0)")
     compare.add_argument(
@@ -647,12 +650,13 @@ def _load_report(path: Path) -> dict[str, Any]:
     return report
 
 
-def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[list[str], bool]:
+def compare_reports(
+    baseline: dict[str, Any], current: dict[str, Any], *, allow_removed: bool = False
+) -> tuple[list[str], bool]:
     """Markdown lines describing status changes, and whether any of them is a regression.
 
-    A regression is a fixture that passed in the baseline and does not now, or a
-    new fixture that does not pass. Improvements, removals and `blocked` outcomes
-    are reported only. When both reports repeated every fixture, the difference in
+    The shared regression rule also covers removed baseline passes unless allowed.
+    When both reports repeated every fixture, the difference in
     pass rate comes with a Newcombe 95% interval; it is informational and never
     decides the result.
     """
@@ -660,7 +664,7 @@ def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[
     repeats = int(baseline.get("repeat", 1)), int(current.get("repeat", 1))
     with_intervals = min(repeats) >= 2
     lines: list[str] = []
-    regressed = bool(regressed_fixtures(baseline, current))
+    regressions = set(regressed_fixtures(baseline, current, allow_removed=allow_removed))
     changed = [fid for fid in sorted(base) if fid in cur and base[fid]["status"] != cur[fid]["status"]]
     if changed:
         head = "| Fixture | Baseline | Current | |" + (" Δ pass rate (95%) |" if with_intervals else "")
@@ -678,7 +682,8 @@ def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[
         regression = cur[fid]["status"] != "pass"
         lines.append(f"- new fixture `{fid}`: {cur[fid]['status']}" + (" (regression)" if regression else ""))
     for fid in sorted(set(base) - set(cur)):
-        lines.append(f"- removed fixture `{fid}` (was {base[fid]['status']})")
+        label = " (regression)" if fid in regressions else ""
+        lines.append(f"- removed fixture `{fid}` (was {base[fid]['status']}){label}")
     for fid in sorted(set(base) & set(cur)):
         note = fixture_change_note(
             fid,
@@ -695,7 +700,7 @@ def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[
         )
     if not lines:
         lines.append(f"No status changes across {len(cur)} fixture(s).")
-    return lines, regressed
+    return lines, bool(regressions)
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -733,8 +738,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
             + "; ".join(conflicts)
             + "); pass --allow-identity-change to compare them anyway"
         )
-    lines, _ = compare_reports(baseline, current)
-    regressions = regressed_fixtures(baseline, current)
+    lines, _ = compare_reports(baseline, current, allow_removed=args.allow_removed)
+    regressions = regressed_fixtures(baseline, current, allow_removed=args.allow_removed)
     comparison = None
     incomparable = False
     if k is not None:
@@ -753,6 +758,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
             link=args.link,
             conflicts=conflicts if mismatch else None,
             pass_k_gate=comparison,
+            allow_removed=args.allow_removed,
         )
         if args.out:
             args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -49,6 +50,8 @@ INPUTS = {
     "python-version",
     "install",
     "comment",
+    "comment-key",
+    "allow-removed",
     "fail-on-regression",
     "artifact",
     "artifact-name",
@@ -161,6 +164,8 @@ def test_action_steps_gate_a_healthy_agent_on_the_baseline(tmp_path: Path) -> No
     collected = runner.outputs["collect"]
     assert collected["summary"] == "12 fixtures: 12 pass, 0 partial, 0 fail, 0 blocked, 0 error"
     assert collected["regressions"] == ""
+    assert runner.outputs["run"]["report-written"] == "true"
+    assert collected["artifact-path"] == str(tmp_path / "out")
     assert collected["report-json"] == f"{tmp_path / 'out'}/report.json"
     assert collected["report-md"] == f"{tmp_path / 'out'}/report.md"
     assert (tmp_path / "out" / "report.json").is_file()
@@ -252,3 +257,117 @@ def test_action_steps_fail_the_gate_on_an_unreadable_baseline(tmp_path: Path) ->
         and "agent-eval compare failed (exit 2)" in runner.logs["Gate"]
     )
     assert runner.outputs["collect"]["summary"].startswith("12 fixtures: 12 pass")  # from run.json
+
+
+def test_action_rejects_stale_evidence_after_a_failed_run(tmp_path: Path) -> None:
+    runner = Runner(tmp_path, toy(tmp_path, baseline="baseline/report.json"))
+    assert runner.run_all() == 0
+    runner.inputs["agent"] = ""
+    assert runner.run_all() == 2
+    assert runner.outputs["compare"]["exit-code"] == "skipped"
+    assert not (tmp_path / "out" / "report.json").exists()
+    assert not (tmp_path / "out" / "report.md").exists()
+    assert not (tmp_path / "out" / "transcripts").exists()
+    assert not (runner.temp / "agent-eval" / "comment.md").exists()
+    upload = next(
+        step for step in ACTION["runs"]["steps"] if "actions/upload-artifact@" in step.get("uses", "")
+    )
+    condition = "steps.run.outputs.report-written == 'true'"
+    assert condition in upload["if"]
+    assert condition in STEPS["Comment on the pull request"]["if"]
+    assert "report-json" not in runner.outputs["collect"]
+    assert "report-md" not in runner.outputs["collect"]
+    assert runner.outputs["run"].get("report-written", "") != "true"
+    (tmp_path / "out" / "report.json").write_bytes((ROOT / "baseline" / "report.json").read_bytes())
+    assert runner.step("Compare with the baseline") == 0
+    assert runner.outputs["compare"]["exit-code"] == "skipped"
+
+
+@pytest.mark.parametrize(
+    ("artifact", "key", "expected_updates", "expected_creates"),
+    [
+        ("agent-eval-report", "", [1, 1], 1),
+        ("unit", "", [10], 2),
+        ("renamed", "unit", [10], 0),
+    ],
+)
+def test_action_comment_upserts_only_its_suite(
+    tmp_path: Path, artifact: str, key: str, expected_updates: list[int], expected_creates: int
+) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is needed to execute the GitHub comment script")
+    runner = Runner(tmp_path, toy(tmp_path, **{"artifact-name": artifact, "comment-key": key}))
+    comment = runner.temp / "agent-eval" / "comment.md"
+    comment.parent.mkdir()
+    comment.write_text(MARKER + "\nTest report", encoding="utf-8")
+    step = STEPS["Comment on the pull request"]
+    script = (
+        """    const comments = [{ id: 1, body: '<!-- agent-eval -->\\nLegacy report' }];
+    if (process.env.COMMENT_KEY) comments.push({id: 10, body: '<!-- agent-eval:756e6974 -->'});
+    const updates = [], creates = [];
+    const github = {
+      paginate: async () => comments,
+      rest: { issues: {
+        updateComment: async ({comment_id, body}) => {
+          updates.push(comment_id);
+          comments.find(c => c.id === comment_id).body = body;
+        },
+        createComment: async ({body}) => {
+          const data = {id: 10 + creates.length, body};
+          creates.push(data.id);
+          comments.push(data);
+          return {data};
+        }
+      }}
+    };
+    const context = {repo: {owner: 'org', repo: 'repo'}, issue: {number: 1}};
+    const core = {info() {}, warning() {}};
+    """
+        + "async function post() {\n"
+        + step["with"]["script"]
+        + "\n}\n"
+    )
+    script += """
+    (async () => {
+      const original = process.env.ARTIFACT_NAME;
+      await post();
+      process.env.ARTIFACT_NAME = original === 'unit' ? 'integration' : 'unit';
+      if (!process.env.COMMENT_KEY) await post();
+      process.env.ARTIFACT_NAME = original;
+      if (!process.env.COMMENT_KEY) await post();
+      console.log(JSON.stringify({updates, creates, comments}));
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+    """
+    env = dict(os.environ) | {
+        name: runner.resolve(value.replace("${{ runner.temp }}", str(runner.temp)))
+        for name, value in step["env"].items()
+    }
+    result = subprocess.run([node, "-e", script], env=env, capture_output=True, text=True, check=True)
+    events = json.loads(result.stdout)
+    assert events["updates"] == expected_updates
+    assert len(events["creates"]) == expected_creates
+    assert len({entry["body"].splitlines()[0] for entry in events["comments"]}) == len(events["comments"])
+
+
+@pytest.mark.parametrize("allow_removed", [False, True])
+def test_action_gate_handles_removed_passing_fixtures(tmp_path: Path, allow_removed: bool) -> None:
+    fixtures = tmp_path / "fixtures"
+    fixtures.mkdir()
+    for fixture in (ROOT / "fixtures").glob("*.yaml"):
+        if fixture.stem != "publish_with_approval":
+            (fixtures / fixture.name).write_bytes(fixture.read_bytes())
+    runner = Runner(
+        tmp_path,
+        toy(
+            tmp_path,
+            baseline="baseline/report.json",
+            fixtures=str(fixtures),
+            **({"allow-removed": "true"} if allow_removed else {}),
+        ),
+    )
+    assert runner.run_all() == (0 if allow_removed else 1)
+    assert runner.outputs["collect"]["regressions"] == ("" if allow_removed else "publish-with-approval")
+    comment = runner.summary_file.read_text(encoding="utf-8")
+    label = "removed" if allow_removed else "**removed (regression)**"
+    assert f"| publish-with-approval | pass | — | {label} |" in comment

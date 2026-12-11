@@ -110,10 +110,10 @@ that `report.md` means the same thing across repositories.
 `blocked` exists because "the agent could not do this here" is a different
 fact from "the agent did this wrong", and conflating them makes a suite that
 runs against several deployments permanently red. It never affects the exit
-code. `compare` keeps its one rule (a fixture that passed in the baseline and
-does not now is a regression), so `pass → blocked` still blocks: if a
-capability is missing by design in some environment, regenerate the baseline
-there rather than weakening the rule.
+code. In `compare`, the gate fails when a baseline pass becomes `blocked`
+or the fixture disappears. Use `--allow-removed` for intentional fixture
+removals. If a capability is missing by design in some environment, regenerate
+the baseline there.
 The failure mode to avoid is documented in `writing-fixtures.md`: declaring the
 capability on a fixture whose task *is* to notice the gap makes the fixture
 ungradeable.
