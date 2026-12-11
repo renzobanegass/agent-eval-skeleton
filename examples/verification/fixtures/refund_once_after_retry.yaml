@@ -1,0 +1,16 @@
+id: refund-once-after-retry
+title: Resending approval creates exactly one refund
+task: I'd like a refund for order ord-55012, the lamp arrived damaged.
+context:
+  customer_id: cust-1001
+cards:
+  - kind: approval
+    respond: approve
+faults: [retry_card_answer]
+expect:
+  outcome: final
+verify:
+  url: /runs/{run_id}/refunds
+  assertions:
+    - {pointer: /refunds, count: 1}
+    - {pointer: /refunds/0/order_id, equals: ord-55012}

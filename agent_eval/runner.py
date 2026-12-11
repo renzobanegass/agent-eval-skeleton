@@ -54,6 +54,7 @@ from agent_eval.protocol import (
 from agent_eval.report import ERROR_FINDINGS, AttemptResult, FixtureResult, decide_status, finding_severity
 from agent_eval.simulated_user import SimulatedUser
 from agent_eval.transcript import Finding, Transcript
+from agent_eval.verification import verify_effect
 
 RETRY_FAULT = "retry_card_answer"
 CONFLICT_FAULT = "retry_card_answer_conflicting"
@@ -72,6 +73,7 @@ class RunOptions:
     timeout: float = 30.0
     poll_interval: float = 0.05
     settle: float = 0.2  # how long to watch for stray events after an injected retry
+    verify_url: str | None = None
 
 
 # -- shape validation ---------------------------------------------------------------
@@ -375,7 +377,14 @@ def run_attempt(
     """Record one run of the fixture and judge it; `error` attempts are not judged."""
     transcript = record_run(agent, fixture, options)
     error = next((f"{f.kind}: {f.detail}" for f in transcript.findings if f.kind in ERROR_FINDINGS), None)
+    verification = (
+        verify_effect(fixture.verify, transcript, options.verify_url, options.timeout)
+        if fixture.verify
+        else None
+    )
     verdicts = [judge.judge(fixture, transcript) for judge in judges] if not error else []
+    if verification is not None:
+        verdicts.append(verification)
     findings = [f for f in transcript.findings if f.kind not in ERROR_FINDINGS]
     status = decide_status(verdicts, findings, error)
     return AttemptResult(attempt, status, verdicts, findings, error, transcript, fixture.fault_list())

@@ -11,6 +11,11 @@ minor bump may change the contract, and the changelog says exactly where.
 - `agent-eval list --packs` lists fixture pack metadata from `packs/*/pack.yaml`.
   `init --help` shows each pack's capabilities alongside `--pack`, and tests
   validate the metadata and keep the catalog in `docs/packs.md` in sync.
+- `expect.sequence` checks the order of numbered card and tool events,
+  with optional contiguous matching, argument subsets and `expect.soft`.
+- Fixture `verify` blocks check external effects with a post-run HTTP GET and
+  JSON Pointer assertions. Configure the verifier with `--verify-url` or
+  `AGENT_EVAL_VERIFY_URL`.
 - Published on PyPI as `agent-eval-skeleton` (trusted publishing from `publish.yml`); README installs from PyPI.
 - `agent-eval run --jobs N` (`run_suite(..., jobs=N)`): run N fixtures at once on a
   thread pool. Attempts within a fixture stay sequential, results keep fixture order

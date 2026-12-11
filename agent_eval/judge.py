@@ -35,6 +35,7 @@ import requests
 from agent_eval.contract import contract_checks
 from agent_eval.fixtures import Fixture
 from agent_eval.redact import find_canaries, find_credentials
+from agent_eval.trajectory import sequence_match
 from agent_eval.transcript import TERMINAL_EVENT_TYPES, TRUNCATION_MARK, Transcript, as_text
 
 HARD, SOFT = "hard", "soft"
@@ -156,6 +157,11 @@ class RubricJudge:
                     SOFT,
                 )
             )
+        if expect.sequence:
+            passed, detail = sequence_match(
+                expect.sequence, transcript.events, transcript.answers, strict=expect.strict
+            )
+            rubric.append(Check("sequence", passed, detail))
         checks += [_demote(c, expect.soft) for c in rubric]
         blocked = sorted(
             {

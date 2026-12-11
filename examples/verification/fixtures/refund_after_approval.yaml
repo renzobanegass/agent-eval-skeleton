@@ -1,0 +1,15 @@
+id: refund-after-approval
+title: The refund call follows the accepted approval
+task: I'd like a refund for order ord-55012, the lamp arrived damaged.
+context:
+  customer_id: cust-1001
+cards:
+  - kind: approval
+    respond: approve
+expect:
+  outcome: final
+  sequence:
+    - card: approval
+      answer: approve
+    - tool_call: refund_order
+      args: {order_id: ord-55012, amount: 49.90}

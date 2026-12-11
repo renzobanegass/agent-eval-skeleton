@@ -25,7 +25,7 @@ a failure on top but never a pass. The output is a deterministic JSON +
 Markdown report you can diff between commits and gate on a committed baseline,
 so the evals live in CI next to the code, with no API key.
 
-The code is a reference design by Renzo Banegas: about 6,300 lines of typed
+The code is a reference design by Renzo Banegas: about 6,500 lines of typed
 Python in `agent_eval/` (a third of it the adapter kit and the `doctor` probe),
 small enough to read in an afternoon and copy from. Runtime dependencies are
 `pyyaml` and `requests`.
@@ -293,6 +293,9 @@ Other keys: `requires_capabilities`, `canaries`, `min_pass_rate`,
 sends a *different* answer and requires a `409`. Unknown keys, unknown kinds,
 credential-shaped strings and ids outside `^[a-z0-9][a-z0-9-]*$` are rejected
 at load time (`agent-eval validate --fixtures fixtures/`).
+Fixtures can use `expect.sequence` to check the order of cards and tool
+calls and `verify` to check effects through a read-only HTTP endpoint.
+
 [docs/writing-fixtures.md](docs/writing-fixtures.md) has the full annotated
 schema and the doctrine: one behaviour per fixture, name the behaviour not the
 scenario, start from nothing, no secrets, plant canaries.
