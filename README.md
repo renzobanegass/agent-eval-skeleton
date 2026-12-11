@@ -421,16 +421,17 @@ trials are wide, and the report will never call a difference "significant"
 with fewer than twenty. With `--repeat 1` the report is exactly the
 single-run report, so the default keeps diffing cleanly.
 
-## Jobs: the same report, sooner
+See [Reliability across trials](docs/reliability.md) for pass^k reporting and regression gating.
+
+## Jobs: run fixtures concurrently
 
 ```bash
 agent-eval run --agent examples.toy_agent:ToyAgent --jobs 4 --fixtures fixtures/ --report out/fast
 ```
 
 runs four fixtures at a time on a thread pool. The attempts of one fixture stay
-sequential, results come back in fixture order and the report sorts by id, so
-the output is byte-identical to `--jobs 1`; only the wall clock changes, which
-matters once a model is on the other end of every card. The concurrency is the
+sequential and the report sorts results by fixture ID. The report records the
+requested concurrency in `trial_config.jobs`. The concurrency is the
 agent's to bear: the in-process kit locks its run table and the HTTP client
 shares one connection pool, but an agent that keeps global mutable state across
 runs should be driven with the default of one.
@@ -639,13 +640,13 @@ what to do below 0.6 are in [docs/calibration.md](docs/calibration.md).
 agent-eval init      [DIR] --framework custom|http|pydantic-ai|langgraph|openai-agents|claude-code|codex
                      [--name NAME] [--pack DOMAIN|DIR] [--force]
 agent-eval run       --agent-url URL | --agent MODULE:ATTR  [--fixtures DIR] [--report DIR] [--timeout S]
-                     [--repeat N] [--jobs N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
+                     [--repeat N] [--pass-k K[,K...]] [--jobs N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output] [--summary-md FILE [--link URL]]
                      [--judge auto|none|api|claude-code|codex|claude-agent-sdk | --judge-cmd "CMD ARGS"]
 agent-eval doctor    --agent-url URL | --agent MODULE:ATTR  [--header "Name: value"]...
 agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change] [--markdown [--out FILE] [--link URL]]
-                     [--strict] [--json]
+                     [--gate-pass-k K [--max-pass-k-drop D] [--min-trials M]] [--strict] [--json]
 agent-eval suite freeze [--fixtures DIR] [--out FILE] [--name NAME]
 agent-eval list      [--fixtures DIR | --suite FILE]
 agent-eval calibrate prepare REPORT_DIR [--fixtures DIR | --suite FILE] [--out pack.jsonl] [--seed N] [--limit N]

@@ -10,9 +10,17 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from fractions import Fraction
 
 Z_95 = 1.96
 FEW_TRIALS = 6  # below this many attempts, an interval is printed with a warning
+
+
+def pass_at_k(passes: int, attempts: int, k: int) -> Fraction:
+    """Probability that all k attempts drawn without replacement passed."""
+    if not 0 <= passes <= attempts or not 1 <= k <= attempts:
+        raise ValueError(f"invalid counts for pass^{k}: {passes}/{attempts}")
+    return Fraction(math.comb(passes, k), math.comb(attempts, k))
 
 
 def wilson(passes: int, n: int, z: float = Z_95) -> tuple[float, float]:

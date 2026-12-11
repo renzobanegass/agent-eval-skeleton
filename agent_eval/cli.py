@@ -14,6 +14,8 @@ import os
 import sys
 import traceback
 from collections.abc import Iterable, Sequence
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, cast
 
@@ -33,15 +35,18 @@ from agent_eval.comment import (
     by_id,
     diff_cell,
     identity_conflicts,
+    pass_k_comparison,
+    pass_k_lines,
     regressed_fixtures,
 )
 from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
 from agent_eval.init import FRAMEWORKS, InitError, available_packs, init_project
-from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, select_judges
+from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, judge_configuration, select_judges
 from agent_eval.protocol import Agent
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
 from agent_eval.runner import RunOptions, run_suite
+from agent_eval.simulated_user import SCRIPTED_POLICY_VERSION
 from agent_eval.stats import FEW_TRIALS
 from agent_eval.suites import freeze, load_suite_fixtures
 
@@ -108,6 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--repeat", type=int, default=1, metavar="N", help="run each fixture N times (default 1)"
     )
+    run.add_argument("--pass-k", metavar="K[,K...]", help="report pass^k for the given trial counts")
     run.add_argument(
         "--jobs",
         type=int,
@@ -172,6 +178,11 @@ def build_parser() -> argparse.ArgumentParser:
     compare = sub.add_parser("compare", help="diff two report.json files; exit 1 on any regression")
     compare.add_argument("baseline", type=Path)
     compare.add_argument("current", type=Path)
+    compare.add_argument("--gate-pass-k", type=int, metavar="K", help="gate on a drop in pass^K")
+    compare.add_argument("--max-pass-k-drop", metavar="D", help="allowed absolute drop in [0, 1] (default 0)")
+    compare.add_argument(
+        "--min-trials", type=int, metavar="M", help="minimum trials per fixture (at least K)"
+    )
     compare.add_argument(
         "--allow-identity-change",
         action="store_true",
@@ -346,6 +357,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     """`run`: drive every fixture, write the report, print one line per fixture; exit 0/1."""
     if args.repeat < 1:
         raise CliError("--repeat must be at least 1")
+    pass_k: tuple[int, ...] = ()
+    if args.pass_k is not None:
+        try:
+            pass_k = tuple(sorted({int(k) for k in args.pass_k.split(",")}))
+        except ValueError as exc:
+            raise CliError("--pass-k requires comma-separated integers") from exc
+        if not all(1 <= k <= args.repeat for k in pass_k):
+            raise CliError("--pass-k values must be between 1 and --repeat")
     if args.jobs < 1:
         raise CliError("--jobs must be at least 1")
     if args.link and not args.summary_md:
@@ -372,6 +391,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         args.repeat,
         fixtures=fixtures,
         suite=suite,
+        pass_k=pass_k,
+        trial_config={
+            "simulated_user": {"policy": "scripted", "version": SCRIPTED_POLICY_VERSION},
+            "judges": [judge_configuration(j) for j in judges],
+            "timeout": args.timeout,
+            "jobs": args.jobs,
+            "isolation_mode": "shared_agent",
+        },
     )
     write_report(args.report, report, results, fixtures, redact_tool_output=args.redact_tool_output)
     summary = report["summary"]
@@ -529,24 +556,50 @@ def cmd_compare(args: argparse.Namespace) -> int:
         raise CliError("--json and --markdown both print to stdout; pass --out FILE for the Markdown")
     if args.out and not args.markdown:
         raise CliError("--out needs --markdown")
+    k = args.gate_pass_k
+    min_trials = args.min_trials if args.min_trials is not None else 1
+    if k is None and (args.max_pass_k_drop is not None or args.min_trials is not None):
+        raise CliError("--max-pass-k-drop and --min-trials need --gate-pass-k")
+    if k is not None and (k < 1 or min_trials < 1):
+        raise CliError("--gate-pass-k and --min-trials must be at least 1")
+    try:
+        max_drop = Decimal(args.max_pass_k_drop if args.max_pass_k_drop is not None else "0")
+    except InvalidOperation as exc:
+        raise CliError("--max-pass-k-drop must be a number between 0 and 1") from exc
+    if not max_drop.is_finite() or not 0 <= max_drop <= 1:
+        raise CliError("--max-pass-k-drop must be a number between 0 and 1")
     try:
         baseline, current = _load_report(args.baseline), _load_report(args.current)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise CliError(f"report error: {exc}") from exc
     conflicts = identity_conflicts(baseline, current)
     mismatch = bool(conflicts) and not args.allow_identity_change
-    if mismatch and not (args.markdown or args.json):
+    if mismatch and k is None and not (args.markdown or args.json):
         raise CliError(
             "identity mismatch: the reports come from different agents ("
             + "; ".join(conflicts)
             + "); pass --allow-identity-change to compare them anyway"
         )
-    lines, regressed = compare_reports(baseline, current)
+    lines, _ = compare_reports(baseline, current)
     regressions = regressed_fixtures(baseline, current)
-    code = 2 if mismatch else (1 if regressed else 0)
+    comparison = None
+    incomparable = False
+    if k is not None:
+        comparison = pass_k_comparison(baseline, current, k, Fraction(max_drop), min_trials)
+        rows = comparison["fixtures"]
+        incomparable = any(row["verdict"] == "incomparable" for row in rows)
+        regressions = sorted(set(regressions) | {row["id"] for row in rows if row["verdict"] == "regression"})
+        lines += ["", *pass_k_lines(comparison)]
+    regressed = bool(regressions)
+    code = 2 if mismatch or incomparable else (1 if regressed else 0)
     if args.markdown:
         markdown, _ = build_comment(
-            current, baseline, strict=args.strict, link=args.link, conflicts=conflicts if mismatch else None
+            current,
+            baseline,
+            strict=args.strict,
+            link=args.link,
+            conflicts=conflicts if mismatch else None,
+            pass_k_gate=comparison,
         )
         if args.out:
             args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -557,6 +610,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
         print(
             json.dumps(
                 {
+                    **({"pass_k_gate": comparison} if comparison is not None else {}),
                     "regressed": regressed,
                     "regressions": regressions,
                     "identity_conflicts": conflicts,
@@ -573,7 +627,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
         if mismatch:
             print("identity mismatch: the reports come from different agents (" + "; ".join(conflicts) + ")")
         print("\n".join(lines))
-        print("\nRESULT: regression" if regressed else "\nRESULT: no regression")
+        verdict = "comparison incomplete" if code == 2 else ("regression" if regressed else "no regression")
+        print(f"\nRESULT: {verdict}")
     return code
 
 

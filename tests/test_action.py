@@ -8,6 +8,7 @@ agent and the repository's own baseline.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -38,6 +39,10 @@ INPUTS = {
     "judge",
     "judge-key-env",
     "repeat",
+    "pass-k",
+    "gate-pass-k",
+    "max-pass-k-drop",
+    "min-trials",
     "strict",
     "timeout",
     "report-dir",
@@ -164,6 +169,28 @@ def test_action_steps_gate_a_healthy_agent_on_the_baseline(tmp_path: Path) -> No
     assert "https://github.example/org/repo/actions/runs/42" in comment
     assert runner.summary_file.read_text(encoding="utf-8") == comment
     assert "no regression against baseline/report.json" in runner.logs["Gate"]
+
+
+def test_action_steps_gate_on_pass_k_with_unchanged_status(tmp_path: Path) -> None:
+    runner = Runner(tmp_path, toy(tmp_path, repeat="2", **{"pass-k": "1,2"}))
+    assert runner.step("Run the suite") == 0
+    report_path = tmp_path / "out" / "report.json"
+    current = json.loads(report_path.read_text(encoding="utf-8"))
+    assert current["reliability"]["mean_pass_k"]["2"] == 1.0
+    current["fixtures"][0]["passes"] = 1
+    baseline = tmp_path / "baseline.json"
+    baseline.write_bytes(report_path.read_bytes())
+    report_path.write_text(json.dumps(current), encoding="utf-8")
+    runner.inputs.update(
+        baseline=str(baseline),
+        **{"gate-pass-k": "2", "max-pass-k-drop": "0.25", "min-trials": "2"},
+    )
+    assert runner.step("Compare with the baseline") == 0
+    assert runner.outputs["compare"]["exit-code"] == "1"
+    assert runner.step("Collect outputs and the step summary") == 0
+    assert runner.outputs["collect"]["regressions"] == current["fixtures"][0]["id"]
+    assert "drop exceeds threshold" in runner.summary_file.read_text(encoding="utf-8")
+    assert runner.step("Gate") == 1
 
 
 def test_action_steps_surface_a_regression_without_failing_when_asked(tmp_path: Path) -> None:

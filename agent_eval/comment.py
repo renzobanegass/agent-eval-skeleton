@@ -8,11 +8,12 @@ deterministic and free of timestamps, like the reports it reads.
 
 from __future__ import annotations
 
+from fractions import Fraction
 from typing import Any
 
 from agent_eval import __version__
 from agent_eval.report import fixture_notes, format_identity, is_failing, summary_line
-from agent_eval.stats import FEW_TRIALS, format_interval, newcombe_diff
+from agent_eval.stats import FEW_TRIALS, format_interval, newcombe_diff, pass_at_k
 
 MARKER = "<!-- agent-eval -->"
 IDENTITY_KEYS = ("name", "version", "build")
@@ -50,6 +51,76 @@ def regressed_fixtures(baseline: dict[str, Any], current: dict[str, Any]) -> lis
         for fid, fx in cur.items()
         if fx["status"] != "pass" and (fid not in base or base[fid]["status"] == "pass")
     )
+
+
+def _pass_k_sample(fixture: dict[str, Any], k: int) -> tuple[dict[str, Any], Fraction | None]:
+    c, n = fixture.get("passes"), fixture.get("attempts")
+    value = pass_at_k(c, n, k) if type(c) is int and type(n) is int and 0 <= c <= n and n >= k else None
+    return {"passes": c, "attempts": n, "pass_k": float(value) if value is not None else None}, value
+
+
+def pass_k_comparison(
+    baseline: dict[str, Any], current: dict[str, Any], k: int, max_drop: Fraction, min_trials: int
+) -> dict[str, Any]:
+    """Recompute pass^k from trial counts and record why each common fixture can or cannot be gated."""
+    base, cur = by_id(baseline), by_id(current)
+    base_config, cur_config = baseline.get("trial_config"), current.get("trial_config")
+    rows = []
+    for fid in sorted(base.keys() & cur.keys()):
+        before, first = _pass_k_sample(base[fid], k)
+        after, second = _pass_k_sample(cur[fid], k)
+        delta = second - first if first is not None and second is not None else None
+        reasons = []
+        if delta is None or min(before["attempts"], after["attempts"]) < min_trials:
+            reasons.append(f"missing, invalid or fewer than {max(k, min_trials)} trials")
+        if not base[fid].get("sha256") or base[fid]["sha256"] != cur[fid].get("sha256"):
+            reasons.append("fixture hash missing or different")
+        if not base_config or base_config != cur_config:
+            reasons.append("trial_config missing or different")
+        verdict = "pass"
+        if reasons:
+            verdict = "incomparable"
+        elif delta is not None and delta < -max_drop:
+            verdict = "regression"
+            reasons.append("drop exceeds threshold")
+        else:
+            reasons.append("drop within threshold")
+        rows.append(
+            {
+                "id": fid,
+                "baseline": before,
+                "current": after,
+                "delta": float(delta) if delta is not None else None,
+                "verdict": verdict,
+                "reason": ", ".join(reasons),
+            }
+        )
+    return {"k": k, "max_drop": float(max_drop), "min_trials": max(k, min_trials), "fixtures": rows}
+
+
+def pass_k_lines(comparison: dict[str, Any]) -> list[str]:
+    """Render the same comparison in the terminal diff and pull-request comment."""
+    k = comparison["k"]
+    lines = [
+        f"**pass^{k} gate** · maximum drop {comparison['max_drop']:g} · "
+        f"minimum {comparison['min_trials']} trials per report",
+        "",
+        f"| Fixture | Baseline c/n (pass^{k}) | Current c/n (pass^{k}) | Δ | Verdict |",
+        "|---|---|---|---|---|",
+    ]
+    for row in comparison["fixtures"]:
+        samples = []
+        for side in ("baseline", "current"):
+            sample = row[side]
+            c = sample["passes"] if sample["passes"] is not None else "—"
+            n = sample["attempts"] if sample["attempts"] is not None else "—"
+            value = f"{sample['pass_k']:.4f}" if sample["pass_k"] is not None else "n/a"
+            samples.append(f"{c}/{n} ({value})")
+        delta = f"{row['delta']:+.4f}" if row["delta"] is not None else "n/a"
+        lines.append(
+            f"| {row['id']} | {samples[0]} | {samples[1]} | {delta} | {row['verdict']} — {row['reason']} |"
+        )
+    return lines
 
 
 def change_label(baseline_status: str | None, current_status: str | None) -> str:
@@ -180,6 +251,7 @@ def build_comment(
     link: str | None = None,
     conflicts: list[str] | None = None,
     marker: str = MARKER,
+    pass_k_gate: dict[str, Any] | None = None,
 ) -> tuple[str, list[str]]:
     """The PR comment for `current` (against `baseline` when given) and the regressed fixture ids.
 
@@ -194,7 +266,16 @@ def build_comment(
         summary["total"] = len(statuses)
     failing = sorted(fx["id"] for fx in current["fixtures"] if is_failing(fx["status"], strict))
     regressions = regressed_fixtures(baseline, current) if baseline is not None else None
-    lines = [marker, f"### agent-eval: {_verdict(summary, failing, regressions)}", ""]
+    verdict = _verdict(summary, failing, regressions)
+    if pass_k_gate is not None:
+        gate_rows = pass_k_gate["fixtures"]
+        regressions = sorted(
+            set(regressions or []) | {row["id"] for row in gate_rows if row["verdict"] == "regression"}
+        )
+        verdict = _verdict(summary, failing, regressions)
+        if any(row["verdict"] == "incomparable" for row in gate_rows):
+            verdict = "pass-k comparison incomplete · " + verdict
+    lines = [marker, f"### agent-eval: {verdict}", ""]
     lines += [f"**{summary_line(summary)}**" + (" (strict: partial counts as failing)" if strict else "")]
     lines += ["", _header_line(current), ""]
     if conflicts:
@@ -219,6 +300,8 @@ def build_comment(
         ]
     else:
         lines += [*table, ""]
+    if pass_k_gate is not None:
+        lines += [*pass_k_lines(pass_k_gate), ""]
     not_passing = [
         fx for fx in sorted(current["fixtures"], key=lambda f: str(f["id"])) if fx["status"] != "pass"
     ]

@@ -82,6 +82,10 @@ action's setup and use whatever `python` is on `PATH`.
 | `judge` | `none` | model judge for `judge.question`: `none`, `api`, `openai`, `groq`, `gemini`, `openrouter`, `ollama`, `claude-code`, `codex`, `claude-agent-sdk`, `auto` ([judges.md](judges.md)); export the key in the step's `env` |
 | `judge-key-env` | | variable holding the judge's bearer key (`--judge-key-env`) |
 | `repeat` | `1` | run each fixture N times (`--repeat`) |
+| `pass-k` | (empty) | comma-separated trial counts for pass^k reporting |
+| `gate-pass-k` | (empty) | check the baseline for a drop in pass^K |
+| `max-pass-k-drop` | (empty) | maximum allowed absolute drop (defaults to zero when gated) |
+| `min-trials` | (empty) | minimum trials per fixture per report (defaults to K when gated) |
 | `strict` | `false` | count `partial` as failing (`--strict`), in the exit code and in the comment |
 | `timeout` | `30` | seconds to wait per run (`--timeout`) |
 | `report-dir` | `agent-eval-out` | where `report.json`, `report.md` and the transcripts go, relative to `working-directory` |
@@ -178,7 +182,7 @@ the table has `Status` and `Checks` (passed/total) columns instead.
 | `baseline` given, a regression | fails, unless `fail-on-regression: false` |
 | no `baseline`, every fixture passes (or only `partial` without `strict`) | passes |
 | no `baseline`, a fixture fails | fails, unless `fail-on-regression: false` |
-| `run` or `compare` exits `2` (bad `agent`, unreadable suite or baseline, identity mismatch) | fails regardless |
+| `run` or `compare` exits `2` (bad `agent`, unreadable suite or baseline, incomparable reports) | fails regardless |
 | `doctor` fails for `agent-url` | fails before the suite runs |
 | the comment cannot be posted (no `pull-requests: write`, not a pull request) | warning only |
 
