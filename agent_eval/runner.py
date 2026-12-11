@@ -34,12 +34,15 @@ from __future__ import annotations
 
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from threading import Thread
+from typing import Any, TypeVar
 
-from agent_eval.faults import FaultSchedule
+from agent_eval.faults import FaultedRun, FaultSchedule
 from agent_eval.fixtures import Fixture
 from agent_eval.judge import Judge, Verdict
 from agent_eval.protocol import (
@@ -74,6 +77,69 @@ class RunOptions:
     poll_interval: float = 0.05
     settle: float = 0.2  # how long to watch for stray events after an injected retry
     verify_url: str | None = None
+
+
+_T = TypeVar("_T")
+
+
+class _AttemptTimeout(Exception):
+    """The attempt's wall-clock budget has expired."""
+
+
+class _Deadline:
+    def __init__(self, timeout: float) -> None:
+        self.end = time.monotonic() + timeout
+        self.call_pending = False
+
+    def remaining(self) -> float:
+        remaining = self.end - time.monotonic()
+        if remaining <= 0:
+            raise _AttemptTimeout
+        return remaining
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(min(seconds, self.remaining()))
+        self.remaining()
+
+    def call(self, operation: Callable[[], _T]) -> _T:
+        self.remaining()
+        result: Future[_T] = Future()
+
+        def invoke() -> None:
+            try:
+                self.remaining()
+                result.set_result(operation())
+            except BaseException as exc:
+                result.set_exception(exc)
+
+        # Synchronous protocol methods have no cancellation API. Keep unfinished
+        # calls off the runner and out of the interpreter's shutdown join.
+        context = copy_context()
+        Thread(target=context.run, args=(invoke,), daemon=True).start()
+        remaining = max(0.0, self.end - time.monotonic())
+        if not wait((result,), timeout=remaining).done:
+            self.call_pending = True
+            raise _AttemptTimeout
+        self.remaining()
+        return result.result()
+
+
+@dataclass
+class _TimedRun:
+    """Bound each agent call beneath transport faults, which record on the runner thread."""
+
+    inner: AgentRun
+    deadline: _Deadline
+    run_id: str
+
+    def events(self, after: int) -> tuple[list[dict[str, Any]], bool]:
+        return self.deadline.call(lambda: self.inner.events(after=after))
+
+    def answer(self, card_id: str, choice: str) -> dict[str, Any]:
+        return self.deadline.call(lambda: self.inner.answer(card_id, choice))
+
+    def state(self) -> dict[str, Any]:
+        return self.inner.state()
 
 
 # -- shape validation ---------------------------------------------------------------
@@ -155,6 +221,7 @@ def _inject_retry(
     choice: str,
     seen: int,
     options: RunOptions,
+    deadline: _Deadline,
 ) -> int:
     """Re-send an answer the agent already accepted, then watch for events it should not emit."""
     try:
@@ -176,7 +243,7 @@ def _inject_retry(
         extra.extend(fresh)
         if time.monotonic() > end:
             break
-        time.sleep(options.poll_interval)
+        deadline.sleep(options.poll_interval)
     transcript.retries.append(
         {
             "card_id": card_id,
@@ -286,40 +353,54 @@ def _resolved_twice(transcript: Transcript) -> None:
 
 def _drive(agent: Agent, fixture: Fixture, options: RunOptions, transcript: Transcript) -> None:
     user = SimulatedUser(fixture.cards)
-    started = agent.start(fixture.task, fixture.context)
-    run_id = getattr(started, "run_id", None)
-    if not isinstance(run_id, str) or not run_id:
-        raise ContractViolation("start() returned a run without a string run_id")
-    transcript.run_id = run_id
-    run = FaultSchedule.from_fixture(fixture).wrap(started, transcript)
-    deadline = time.monotonic() + options.timeout
-    seen = 0
-    planned: list[tuple[str, str, str]] = []  # retries to inject once the agent is quiet
-    while True:
-        fresh, done, seen = _poll(run, transcript, seen)
-        # One card per poll: the agent must block on it, so a second card (or any event after it)
-        # in the same batch is a contract violation that `single_pending_card` reports; it is not answered.
-        cards = [e for e in fresh if e["type"] == "card"]
-        if planned and (cards or done):
-            # The agent is quiet (at a card or finished): a retry now must change nothing.
-            for kind, card_id, choice in planned:
-                seen = _inject_retry(run, transcript, kind, card_id, choice, seen, options)
-            planned = []
-        if done:
-            transcript.ended = "done"
-            break
-        if cards:
-            if not _answer_card(run, transcript, user, cards[0], seen, fixture, planned):
+    deadline = _Deadline(options.timeout)
+    started: AgentRun | None = None
+    run: AgentRun | None = None
+    try:
+        started = deadline.call(lambda: agent.start(fixture.task, fixture.context))
+        run_id = getattr(started, "run_id", None)
+        if not isinstance(run_id, str) or not run_id:
+            raise ContractViolation("start() returned a run without a string run_id")
+        transcript.run_id = run_id
+        timed_run = _TimedRun(started, deadline, run_id)
+        run = FaultSchedule.from_fixture(fixture).wrap(timed_run, transcript, sleep=deadline.sleep)
+        seen = 0
+        planned: list[tuple[str, str, str]] = []  # retries to inject once the agent is quiet
+        while True:
+            fresh, done, seen = _poll(run, transcript, seen)
+            # One card per poll: the agent must block on it, so a second card (or any event after it)
+            # in the same batch is a contract violation that single_pending_card reports.
+            cards = [e for e in fresh if e["type"] == "card"]
+            if planned and (cards or done):
+                # The agent is quiet (at a card or finished): a retry now must change nothing.
+                for kind, card_id, choice in planned:
+                    seen = _inject_retry(run, transcript, kind, card_id, choice, seen, options, deadline)
+                planned = []
+            deadline.remaining()
+            if done:
+                transcript.ended = "done"
                 break
-            continue
-        if time.monotonic() > deadline:
-            transcript.findings.append(_finding("timeout", _timeout_detail(transcript, options.timeout)))
-            transcript.ended = "timeout"
-            break
-        time.sleep(options.poll_interval)
+            if cards:
+                answered = _answer_card(run, transcript, user, cards[0], seen, fixture, planned)
+                deadline.remaining()
+                if not answered:
+                    break
+                continue
+            deadline.sleep(options.poll_interval)
+    except _AttemptTimeout:
+        transcript.findings.append(_finding("timeout", _timeout_detail(transcript, options.timeout)))
+        transcript.ended = "timeout"
+
     _resolved_twice(transcript)
-    _record_state(run, transcript)
-    if transcript.ended == "done":
+    if started is not None and not deadline.call_pending:
+        _record_state(started, transcript)
+    if run is not None and started is not None and transcript.ended == "done":
+        # Keep the fault schedule's history for replay, with ordinary blocking calls.
+        if isinstance(run, FaultedRun):
+            run.inner = started
+            run.sleep = time.sleep
+        else:
+            run = started
         transcript.replay, _ = _validated_events(run.events(after=0))
 
 
@@ -357,17 +438,20 @@ def record_run(agent: Agent, fixture: Fixture, options: RunOptions) -> Transcrip
         _drive(agent, fixture, options, transcript)
     except ContractViolation as exc:
         transcript.findings.append(_finding("contract_violation", str(exc)))
-        transcript.ended = "error"
+        if transcript.ended != "timeout":
+            transcript.ended = "error"
     except AgentError as exc:
         transcript.findings.append(_finding("agent_error", str(exc)))
-        transcript.ended = "error"
+        if transcript.ended != "timeout":
+            transcript.ended = "error"
     except Exception as exc:  # noqa: BLE001 - the agent's own code failed; record it, never crash the suite
         transcript.exception = describe_exception(exc)
         frames = " > ".join(transcript.exception["frames"])
         transcript.findings.append(
             _finding("agent_exception", f"{type(exc).__name__}: {exc}; innermost frames: {frames}")
         )
-        transcript.ended = "error"
+        if transcript.ended != "timeout":
+            transcript.ended = "error"
     return transcript
 
 

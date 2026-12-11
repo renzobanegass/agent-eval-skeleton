@@ -42,6 +42,14 @@ minor bump may change the contract, and the changelog says exactly where.
   HTTP probe. The LangGraph and OpenAI Agents scaffolds use scripted models by
   default, with real models selected by environment variable.
 
+### Fixed
+
+- `run --timeout` and `matrix --timeout` now give each attempt one deadline
+  covering agent startup, polling, card answers, and retries. Late completion
+  produces a timeout finding.
+- Blocking agent calls and polling delays now consume at most the remaining
+  attempt budget from the runner's perspective, including over HTTP.
+
 ## [0.6.1] — 2026-12-09
 
 ### Fixed

@@ -56,6 +56,20 @@ fixed wait rather than an "idle" signal. For a model-backed agent that takes
 seconds per step this is noise; for the scripted toy agent it is most of the
 run time, which is why the tests use a faster `RunOptions`.
 
+## Attempt deadline
+
+At the start of each attempt's agent interaction, the runner sets one
+monotonic deadline from `--timeout`. Starting the run, polling, answering
+cards, and retrying answers all share that budget, including retry settle
+windows. A blocking call is awaited for at most the remaining budget. The
+runner records a `timeout` finding if the deadline expires before it accepts
+completion, and discards late replies.
+
+The protocol has no cancellation operation, so a call already in progress
+may continue after the harness stops waiting. The runner skips state capture
+if it abandoned an in-flight call. Health probes, state capture, replay,
+external effect verification, and judging run outside the agent deadline.
+
 ## Why a deterministic simulated user
 
 Fixtures script the user as bindings: "when an `approval` card whose prompt

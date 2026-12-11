@@ -1,5 +1,7 @@
 import json
 import shutil
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -547,6 +549,122 @@ def test_timeout_wording_distinguishes_a_terminal_without_done() -> None:
     [result] = run_suite(SilentAgent(), [fixture_named("summary-happy-path")], JUDGES, options)
     [finding] = [f for f in result.attempts[0].findings if f.kind == "timeout"]
     assert finding.detail == "no terminal event within 0.1s"
+
+
+def test_slow_start_uses_attempt_budget() -> None:
+    class SlowStart(BrokenAgent):
+        def start(self, task, context):
+            time.sleep(0.06)
+            return super().start(task, context)
+
+    transcript = record_run(SlowStart("ok"), fixture_named("summary-happy-path"), RunOptions(timeout=0.02))
+    assert transcript.ended == "timeout"
+    assert [f.kind for f in transcript.findings] == ["timeout"]
+
+
+def test_blocking_poll_waits_only_for_remaining_budget() -> None:
+    released = threading.Event()
+    finished = threading.Event()
+
+    class SlowPoll(BrokenRun):
+        def events(self, after):
+            released.wait(0.5)
+            finished.set()
+            return [], False
+
+    class SlowAgent:
+        def start(self, task, context):
+            return SlowPoll("ok")
+
+    try:
+        transcript = record_run(SlowAgent(), fixture_named("summary-happy-path"), RunOptions(timeout=0.03))
+        assert not finished.is_set()
+        assert transcript.ended == "timeout"
+        assert [f.kind for f in transcript.findings] == ["timeout"]
+    finally:
+        released.set()
+
+
+def test_done_just_after_deadline_is_timeout() -> None:
+    class LateDone(BrokenRun):
+        def events(self, after):
+            time.sleep(0.04)
+            return super().events(after)
+
+    class LateAgent:
+        def start(self, task, context):
+            time.sleep(0.04)
+            return LateDone("ok")
+
+    transcript = record_run(LateAgent(), fixture_named("summary-happy-path"), RunOptions(timeout=0.07))
+    assert transcript.ended == "timeout"
+    assert [f.kind for f in transcript.findings] == ["timeout"]
+    assert transcript.replay is None
+
+
+def test_card_from_expired_poll_is_not_answered() -> None:
+    answered = threading.Event()
+
+    class LateCard(BrokenRun):
+        def events(self, after):
+            if after:
+                return [], True
+            time.sleep(0.06)
+            return [
+                {
+                    "seq": 1,
+                    "type": "card",
+                    "card_id": "late",
+                    "kind": "approval",
+                    "prompt": "Publish report rpt-2024-Q3",
+                    "options": ["approve", "reject"],
+                }
+            ], False
+
+        def answer(self, card_id, choice):
+            answered.set()
+            return {"status": "accepted"}
+
+    class LateAgent:
+        def start(self, task, context):
+            return LateCard("ok")
+
+    transcript = record_run(LateAgent(), fixture_named("publish-with-approval"), RunOptions(timeout=0.02))
+    assert not answered.is_set()
+    assert transcript.ended == "timeout"
+    assert [f.kind for f in transcript.findings] == ["timeout"]
+
+
+def test_slow_card_answer_uses_attempt_budget() -> None:
+    class SlowAnswer(BrokenRun):
+        answered = False
+
+        def events(self, after):
+            if self.answered:
+                return [{"seq": 2, "type": "final", "text": "published"}], True
+            return [
+                {
+                    "seq": 1,
+                    "type": "card",
+                    "card_id": "approval",
+                    "kind": "approval",
+                    "prompt": "Publish report rpt-2024-Q3",
+                    "options": ["approve", "reject"],
+                }
+            ], False
+
+        def answer(self, card_id, choice):
+            time.sleep(0.06)
+            self.answered = True
+            return {"status": "accepted"}
+
+    class SlowAgent:
+        def start(self, task, context):
+            return SlowAnswer("ok")
+
+    transcript = record_run(SlowAgent(), fixture_named("publish-with-approval"), RunOptions(timeout=0.02))
+    assert transcript.ended == "timeout"
+    assert [f.kind for f in transcript.findings] == ["timeout"]
 
 
 def test_duplicate_delivery_is_ignored_but_reported() -> None:

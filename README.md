@@ -654,6 +654,10 @@ agent-eval calibrate prepare REPORT_DIR [--fixtures DIR | --suite FILE] [--out p
 agent-eval calibrate report PACK [--key FILE] [--json]
 ```
 
+`run --timeout S` gives each attempt one budget for starting the agent,
+polling for completion, and answering cards. See [Attempt deadline](docs/design.md#attempt-deadline)
+for the scope of that budget.
+
 See [Regrade and matrix](docs/regrade-and-matrix.md) for offline rubric changes
 and authenticated multi-endpoint runs.
 
