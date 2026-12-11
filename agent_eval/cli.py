@@ -1,4 +1,4 @@
-"""Command line: `agent-eval init|demo|run|validate|compare|doctor|suite|list|calibrate`.
+"""Command line: `agent-eval init|demo|run|regrade|matrix|validate|compare|doctor|suite|list|calibrate`.
 
 Exit codes: 0 ok, 1 a fixture failed or errored (or regressed, for `compare`),
 2 usage, fixture, suite, report, calibration-pack or scaffold error. Nothing here
@@ -34,6 +34,7 @@ from agent_eval.comment import (
     build_comment,
     by_id,
     diff_cell,
+    fixture_change_note,
     identity_conflicts,
     pass_k_comparison,
     pass_k_lines,
@@ -43,8 +44,10 @@ from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
 from agent_eval.init import FRAMEWORKS, InitError, init_project, pack_catalog, pack_choices
 from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, judge_configuration, select_judges
+from agent_eval.matrix import MatrixError, parse_targets, write_matrix
 from agent_eval.pack_catalog import render_pack_catalog
 from agent_eval.protocol import Agent
+from agent_eval.regrade import RegradeError, regrade
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
 from agent_eval.runner import RunOptions, run_suite
 from agent_eval.simulated_user import SCRIPTED_POLICY_VERSION
@@ -80,6 +83,43 @@ def _add_source(parser: argparse.ArgumentParser) -> argparse._MutuallyExclusiveG
     source.add_argument("--fixtures", type=Path, help="directory of YAML fixtures (default: fixtures/)")
     source.add_argument("--suite", type=Path, help="suite manifest written by `suite freeze`")
     return source
+
+
+def _add_judges(parser: argparse.ArgumentParser, *, default: str) -> None:
+    parser.add_argument(
+        "--judge",
+        choices=JUDGE_CHOICES,
+        default=default,
+        help=(
+            f"model judge: auto (${JUDGE_ENV}, else api with ANTHROPIC_API_KEY, else openai with "
+            "OPENAI_API_KEY, else none), none (rubric only, the gate), api (Anthropic, ANTHROPIC_API_KEY), "
+            "claude-code (`claude -p`, subscription), codex (`codex exec`, subscription), "
+            "claude-agent-sdk (the package if installed, else claude-code), openai / groq / gemini / "
+            "openrouter (OpenAI-compatible, <PROVIDER>_API_KEY), ollama (http://localhost:11434, no key). "
+            f"Default: {default}"
+        ),
+    )
+    parser.add_argument(
+        "--judge-cmd",
+        metavar="'CMD ARGS...'",
+        help="model judge: run this command (shell words; {system} / {prompt} placeholders, else stdin)",
+    )
+    parser.add_argument(
+        "--judge-url",
+        metavar="URL",
+        help="model judge: POST URL/chat/completions (OpenAI shape); needs --judge-model",
+    )
+    parser.add_argument(
+        "--judge-model",
+        metavar="MODEL",
+        help="model id for --judge-url; overrides the default of api/openai/groq/gemini/openrouter/ollama",
+    )
+    parser.add_argument(
+        "--judge-key-env",
+        metavar="VAR",
+        help="variable holding the bearer key for --judge-url (default: no key sent); overrides a preset's",
+    )
+    parser.add_argument("--no-llm-judge", action="store_true", help="same as --judge none")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -129,39 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="run N fixtures at once (default 1; the report is identical, only faster)",
     )
-    run.add_argument(
-        "--judge",
-        choices=JUDGE_CHOICES,
-        default="auto",
-        help=(
-            f"model judge: auto (default: ${JUDGE_ENV}, else api with ANTHROPIC_API_KEY, else openai with "
-            "OPENAI_API_KEY, else none), none (rubric only, the gate), api (Anthropic, ANTHROPIC_API_KEY), "
-            "claude-code (`claude -p`, subscription), codex (`codex exec`, subscription), "
-            "claude-agent-sdk (the package if installed, else claude-code), openai / groq / gemini / "
-            "openrouter (OpenAI-compatible, <PROVIDER>_API_KEY), ollama (http://localhost:11434, no key)"
-        ),
-    )
-    run.add_argument(
-        "--judge-cmd",
-        metavar="'CMD ARGS...'",
-        help="model judge: run this command (shell words; {system} / {prompt} placeholders, else stdin)",
-    )
-    run.add_argument(
-        "--judge-url",
-        metavar="URL",
-        help="model judge: POST URL/chat/completions (OpenAI shape); needs --judge-model",
-    )
-    run.add_argument(
-        "--judge-model",
-        metavar="MODEL",
-        help="model id for --judge-url; overrides the default of api/openai/groq/gemini/openrouter/ollama",
-    )
-    run.add_argument(
-        "--judge-key-env",
-        metavar="VAR",
-        help="variable holding the bearer key for --judge-url (default: no key sent); overrides a preset's",
-    )
-    run.add_argument("--no-llm-judge", action="store_true", help="same as --judge none")
+    _add_judges(run, default="auto")
     run.add_argument("--verbose", action="store_true", help="print each failed check under its fixture")
     run.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
     run.add_argument(
@@ -181,6 +189,18 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="URL",
         help="where the full report lives (a workflow run, an artifact); needs --summary-md",
     )
+    saved = sub.add_parser("regrade", help="grade saved transcripts with current fixtures and judges")
+    saved.add_argument("--from", dest="source", type=Path, required=True, help="source report directory")
+    saved.add_argument("--fixtures", type=Path, required=True)
+    saved.add_argument("--report", type=Path, required=True, help="output directory")
+    saved.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
+    _add_judges(saved, default="none")
+    matrix = sub.add_parser("matrix", help="run the same fixtures against several HTTP endpoints")
+    matrix.add_argument("--target", action="append", metavar="NAME=URL", required=True)
+    matrix.add_argument("--fixtures", type=Path, required=True)
+    matrix.add_argument("--report", type=Path, required=True, help="output directory")
+    matrix.add_argument("--timeout", type=float, default=30.0, help="seconds to wait per run")
+    matrix.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
     validate = sub.add_parser("validate", help="parse fixtures (or check a suite) without running anything")
     _add_source(validate)
     compare = sub.add_parser("compare", help="diff two report.json files; exit 1 on any regression")
@@ -361,6 +381,49 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def _select_judges(args: argparse.Namespace) -> tuple[list[Judge], str]:
+    choice = "none" if args.no_llm_judge else args.judge
+    try:
+        judges = select_judges(
+            choice, args.judge_cmd, url=args.judge_url, model=args.judge_model, key_env=args.judge_key_env
+        )
+    except ValueError as exc:
+        raise CliError(f"judge error: {exc}") from exc
+    return judges, choice
+
+
+def _evaluate(
+    agent: Agent,
+    label: str,
+    fixtures: list[Fixture],
+    judges: list[Judge],
+    options: RunOptions,
+    *,
+    repeat: int = 1,
+    jobs: int = 1,
+    suite: dict[str, Any] | None = None,
+    pass_k: tuple[int, ...] = (),
+) -> tuple[dict[str, Any], list[FixtureResult]]:
+    results = run_suite(agent, fixtures, judges, options, repeat=repeat, jobs=jobs)
+    report = build_report(
+        results,
+        label,
+        [j.name for j in judges],
+        repeat,
+        fixtures=fixtures,
+        suite=suite,
+        pass_k=pass_k,
+        trial_config={
+            "simulated_user": {"policy": "scripted", "version": SCRIPTED_POLICY_VERSION},
+            "judges": [judge_configuration(j) for j in judges],
+            "timeout": options.timeout,
+            "jobs": jobs,
+            "isolation_mode": "shared_agent",
+        },
+    )
+    return report, results
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     """`run`: drive every fixture, write the report, print one line per fixture; exit 0/1."""
     if args.repeat < 1:
@@ -379,18 +442,13 @@ def cmd_run(args: argparse.Namespace) -> int:
         raise CliError("--link needs --summary-md")
     fixtures, suite = load_cases(args)
     agent = build_agent(args)
-    choice = "none" if args.no_llm_judge else args.judge
-    try:
-        judges = select_judges(
-            choice, args.judge_cmd, url=args.judge_url, model=args.judge_model, key_env=args.judge_key_env
-        )
-    except ValueError as exc:
-        raise CliError(f"judge error: {exc}") from exc
+    judges, choice = _select_judges(args)
     off_line = model_judge_off_line(judges, choice, fixtures)
     if off_line:
         print(off_line, file=sys.stderr if args.json else sys.stdout)
-    results = run_suite(
+    report, results = _evaluate(
         agent,
+        args.agent_url or args.agent,
         fixtures,
         judges,
         RunOptions(
@@ -398,22 +456,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         ),
         repeat=args.repeat,
         jobs=args.jobs,
-    )
-    report = build_report(
-        results,
-        args.agent_url or args.agent,
-        [j.name for j in judges],
-        args.repeat,
-        fixtures=fixtures,
         suite=suite,
         pass_k=pass_k,
-        trial_config={
-            "simulated_user": {"policy": "scripted", "version": SCRIPTED_POLICY_VERSION},
-            "judges": [judge_configuration(j) for j in judges],
-            "timeout": args.timeout,
-            "jobs": args.jobs,
-            "isolation_mode": "shared_agent",
-        },
     )
     write_report(args.report, report, results, fixtures, redact_tool_output=args.redact_tool_output)
     summary = report["summary"]
@@ -458,6 +502,42 @@ def cmd_run(args: argparse.Namespace) -> int:
             f"{summary['error']} fixture(s) could not be judged: see the transcripts above", file=sys.stderr
         )
     return code
+
+
+def cmd_regrade(args: argparse.Namespace) -> int:
+    """Reapply judges to saved transcripts and write a standard report."""
+    if args.source.resolve() == args.report.resolve():
+        raise CliError("regrade needs an output directory different from --from")
+    try:
+        fixtures = load_fixtures(args.fixtures)
+        judges, _ = _select_judges(args)
+        report, results = regrade(args.source, fixtures, judges)
+        write_report(args.report, report, results, fixtures)
+    except (FixtureError, RegradeError, OSError) as exc:
+        raise CliError(f"regrade error: {exc}") from exc
+    print(f"{summary_line(report['summary'])} -> open {args.report / 'report.md'}")
+    return int(any(is_failing(r.status, args.strict) for r in results))
+
+
+def cmd_matrix(args: argparse.Namespace) -> int:
+    """Run each HTTP target through the standard runner and assemble a status matrix."""
+    try:
+        targets = parse_targets(args.target)
+        fixtures = load_fixtures(args.fixtures)
+        reports = {}
+        judges = select_judges("none")
+        for name, (url, token) in targets.items():
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            agent = make_http_agent(url, headers)
+            with agent.session:
+                report, results = _evaluate(agent, name, fixtures, judges, RunOptions(timeout=args.timeout))
+            write_report(args.report / name, report, results, fixtures)
+            reports[name] = report
+        write_matrix(args.report, reports)
+    except (FixtureError, MatrixError, OSError) as exc:
+        raise CliError(f"matrix error: {exc}") from exc
+    print(f"{len(reports)} target(s), {len(fixtures)} fixture(s) -> open {args.report / 'matrix.md'}")
+    return int(any(is_failing(fx["status"], args.strict) for r in reports.values() for fx in r["fixtures"]))
 
 
 def cmd_demo(args: argparse.Namespace) -> int:
@@ -600,11 +680,14 @@ def compare_reports(baseline: dict[str, Any], current: dict[str, Any]) -> tuple[
     for fid in sorted(set(base) - set(cur)):
         lines.append(f"- removed fixture `{fid}` (was {base[fid]['status']})")
     for fid in sorted(set(base) & set(cur)):
-        if base[fid].get("sha256") and cur[fid].get("sha256") and base[fid]["sha256"] != cur[fid]["sha256"]:
-            lines.append(
-                f"- fixture `{fid}` changed since the baseline "
-                f"(v{base[fid].get('version')} -> v{cur[fid].get('version')}); statuses are not comparable"
-            )
+        note = fixture_change_note(
+            fid,
+            base[fid],
+            cur[fid],
+            regraded=bool(baseline.get("regraded_from") or current.get("regraded_from")),
+        )
+        if note:
+            lines.append(f"- {note}")
     if with_intervals and min(repeats) < FEW_TRIALS:
         lines.append(
             f"- intervals over {repeats[0]} and {repeats[1]} attempts: "
@@ -732,6 +815,8 @@ COMMANDS = {
     "init": cmd_init,
     "demo": cmd_demo,
     "run": cmd_run,
+    "regrade": cmd_regrade,
+    "matrix": cmd_matrix,
     "validate": cmd_validate,
     "compare": cmd_compare,
     "doctor": cmd_doctor,

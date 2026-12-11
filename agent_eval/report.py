@@ -41,6 +41,11 @@ def finding_severity(kind: str) -> str:
     return HARD
 
 
+def transcript_name(fixture_id: str, repeat: int, attempt: int) -> str:
+    """The filename of a single or repeated attempt's transcript."""
+    return f"{fixture_id}.json" if repeat == 1 else f"{fixture_id}.{attempt}.json"
+
+
 @dataclass
 class AttemptResult:
     """One run of one fixture, judged."""
@@ -55,7 +60,7 @@ class AttemptResult:
 
     def transcript_name(self, fixture_id: str, repeat: int) -> str:
         """`<id>.json` for single runs, `<id>.<attempt>.json` under `--repeat`."""
-        return f"{fixture_id}.json" if repeat == 1 else f"{fixture_id}.{self.attempt}.json"
+        return transcript_name(fixture_id, repeat, self.attempt)
 
     @property
     def tool_calls(self) -> int | None:
@@ -108,6 +113,7 @@ class FixtureResult:
             "behaviour": fixture.behaviour if fixture else None,
             "version": fixture.version if fixture else None,
             "sha256": fixture.sha256 if fixture else None,
+            "execution_sha256": fixture.execution_sha256 if fixture else None,
             "status": self.status,
             "passes": self.passes,
             "attempts": repeat,
@@ -312,6 +318,8 @@ def render_markdown(report: dict[str, Any]) -> str:
     if repeat > 1:
         header += f" · Attempts per fixture: {repeat}"
     lines = ["# Agent eval report", "", header, "", f"**{summary_line(s)}**", ""]
+    if source := report.get("regraded_from"):
+        lines += [f"Regraded from report SHA-256 `{source}`.", ""]
     if config := report.get("trial_config"):
         lines += [
             "## Trial configuration",

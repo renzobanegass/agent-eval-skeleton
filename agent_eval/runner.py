@@ -41,7 +41,7 @@ from typing import Any
 
 from agent_eval.faults import FaultSchedule
 from agent_eval.fixtures import Fixture
-from agent_eval.judge import Judge
+from agent_eval.judge import Judge, Verdict
 from agent_eval.protocol import (
     Agent,
     AgentError,
@@ -374,14 +374,28 @@ def record_run(agent: Agent, fixture: Fixture, options: RunOptions) -> Transcrip
 def run_attempt(
     agent: Agent, fixture: Fixture, judges: list[Judge], options: RunOptions, attempt: int = 1
 ) -> AttemptResult:
-    """Record one run of the fixture and judge it; `error` attempts are not judged."""
+    """Record one run, check its external effect, and judge it; `error` attempts are not judged."""
     transcript = record_run(agent, fixture, options)
-    error = next((f"{f.kind}: {f.detail}" for f in transcript.findings if f.kind in ERROR_FINDINGS), None)
     verification = (
         verify_effect(fixture.verify, transcript, options.verify_url, options.timeout)
         if fixture.verify
         else None
     )
+    return grade_attempt(fixture, transcript, judges, attempt, verification)
+
+
+def grade_attempt(
+    fixture: Fixture,
+    transcript: Transcript,
+    judges: list[Judge],
+    attempt: int,
+    verification: Verdict | None = None,
+) -> AttemptResult:
+    """Grade recorded evidence using the same verdict rules for live and saved runs.
+
+    `verification` is the live effect check; a saved run has none, since the effect cannot be re-observed.
+    """
+    error = next((f"{f.kind}: {f.detail}" for f in transcript.findings if f.kind in ERROR_FINDINGS), None)
     verdicts = [judge.judge(fixture, transcript) for judge in judges] if not error else []
     if verification is not None:
         verdicts.append(verification)

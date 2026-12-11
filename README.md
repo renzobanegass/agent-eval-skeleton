@@ -641,6 +641,8 @@ agent-eval run       --agent-url URL | --agent MODULE:ATTR  [--fixtures DIR] [--
                      [--repeat N] [--pass-k K[,K...]] [--jobs N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output] [--summary-md FILE [--link URL]]
                      [--judge auto|none|api|claude-code|codex|claude-agent-sdk | --judge-cmd "CMD ARGS"]
+agent-eval regrade   --from REPORT_DIR --fixtures DIR --report DIR [--judge ...] [--strict]
+agent-eval matrix    --target NAME=URL [--target NAME=URL ...] --fixtures DIR --report DIR [--timeout S] [--strict]
 agent-eval demo      [--report DIR]
 agent-eval doctor    --agent-url URL | --agent MODULE:ATTR  [--header "Name: value"]...
 agent-eval validate  [--fixtures DIR] [--suite FILE]
@@ -651,6 +653,9 @@ agent-eval list      [--fixtures DIR | --suite FILE]
 agent-eval calibrate prepare REPORT_DIR [--fixtures DIR | --suite FILE] [--out pack.jsonl] [--seed N] [--limit N]
 agent-eval calibrate report PACK [--key FILE] [--json]
 ```
+
+See [Regrade and matrix](docs/regrade-and-matrix.md) for offline rubric changes
+and authenticated multi-endpoint runs.
 
 `python -m agent_eval ...` is the same command. Transcripts are redacted
 before they are written (credential shapes and canaries become
