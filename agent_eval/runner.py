@@ -373,7 +373,13 @@ def run_attempt(
     agent: Agent, fixture: Fixture, judges: list[Judge], options: RunOptions, attempt: int = 1
 ) -> AttemptResult:
     """Record one run of the fixture and judge it; `error` attempts are not judged."""
-    transcript = record_run(agent, fixture, options)
+    return grade_attempt(fixture, record_run(agent, fixture, options), judges, attempt)
+
+
+def grade_attempt(
+    fixture: Fixture, transcript: Transcript, judges: list[Judge], attempt: int
+) -> AttemptResult:
+    """Grade recorded evidence using the same verdict rules for live and saved runs."""
     error = next((f"{f.kind}: {f.detail}" for f in transcript.findings if f.kind in ERROR_FINDINGS), None)
     verdicts = [judge.judge(fixture, transcript) for judge in judges] if not error else []
     findings = [f for f in transcript.findings if f.kind not in ERROR_FINDINGS]

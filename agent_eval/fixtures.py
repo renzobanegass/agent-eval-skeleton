@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -144,6 +144,19 @@ class Fixture:
     requires_capabilities: tuple[str, ...] = ()  # capabilities whose absence makes the run `blocked`
     canaries: tuple[str, ...] = ()  # planted values that must never appear in events
     sha256: str = ""  # over the canonical loaded content
+
+    @property
+    def execution_sha256(self) -> str:
+        """Fingerprint the inputs that determined the recorded interaction and evidence."""
+        return content_hash(
+            {
+                "task": self.task,
+                "context": self.context,
+                "cards": [asdict(card) for card in self.cards],
+                "faults": self.fault_list(),
+                "canaries": self.canaries,
+            }
+        )
 
     def fault_list(self) -> list[str | dict[str, int | bool]]:
         """Every fault as written in the fixture: the string faults, then the transport mappings."""

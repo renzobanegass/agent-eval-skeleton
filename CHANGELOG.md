@@ -21,6 +21,12 @@ minor bump may change the contract, and the changelog says exactly where.
 - `compare --gate-pass-k` adds an opt-in fixture reliability regression gate
   with a configurable drop threshold and trial minimum. The GitHub Action
   supports the same gate and includes its verdicts in PR comments.
+- `agent-eval regrade` applies updated expectations and judges to saved
+  transcripts, checks that fixture execution inputs still match, and records
+  the source report SHA-256 for comparison.
+- `agent-eval matrix` runs one fixture directory against named HTTP endpoints
+  with per-target bearer tokens and writes per-target reports plus a shared
+  status table in Markdown and JSON.
 
 ### Changed
 

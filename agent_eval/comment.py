@@ -27,6 +27,24 @@ def by_id(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {fx["id"]: fx for fx in report["fixtures"]}
 
 
+def fixture_change_note(
+    fixture_id: str, baseline: dict[str, Any], current: dict[str, Any], *, regraded: bool
+) -> str | None:
+    """Describe a changed fixture and whether the original interaction still applies."""
+    if not baseline.get("sha256") or not current.get("sha256") or baseline["sha256"] == current["sha256"]:
+        return None
+    execution_hash = baseline.get("execution_sha256")
+    detail = (
+        "regraded with matching execution inputs"
+        if regraded and execution_hash and execution_hash == current.get("execution_sha256")
+        else "statuses are not comparable"
+    )
+    return (
+        f"fixture `{fixture_id}` changed since the baseline "
+        f"(v{baseline.get('version')} -> v{current.get('version')}); {detail}"
+    )
+
+
 def identity_conflicts(baseline: dict[str, Any], current: dict[str, Any]) -> list[str]:
     """name/version/build values that both reports state and that differ."""
     base, cur = baseline.get("identity") or {}, current.get("identity") or {}
@@ -230,11 +248,12 @@ def _table(current: dict[str, Any], baseline: dict[str, Any] | None) -> tuple[li
         if with_intervals:
             row += f" {diff_cell(b, c) if b and c else 'n/a'} |"
         lines.append(row)
-        if b and c and b.get("sha256") and c.get("sha256") and b["sha256"] != c["sha256"]:
-            notes.append(
-                f"fixture `{fid}` changed since the baseline (v{b.get('version')} -> v{c.get('version')}); "
-                "statuses are not comparable"
+        if b and c:
+            note = fixture_change_note(
+                fid, b, c, regraded=bool(baseline.get("regraded_from") or current.get("regraded_from"))
             )
+            if note:
+                notes.append(note)
     if with_intervals and min(base_repeat, cur_repeat) < FEW_TRIALS:
         notes.append(
             f"intervals over {base_repeat} and {cur_repeat} attempts: "
