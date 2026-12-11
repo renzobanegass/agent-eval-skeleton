@@ -1,0 +1,7 @@
+domain: Customer support
+capabilities: [order lookup, refund eligibility and approval, free-text clarification, escalation, privacy and access checks, multi-card resume]
+required_tools: [escalate, get_order, refund_order]
+required_cards: [approval, question]
+needs_network: false
+fixture_count: 10
+version: 1

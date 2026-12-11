@@ -41,8 +41,9 @@ from agent_eval.comment import (
 )
 from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
-from agent_eval.init import FRAMEWORKS, InitError, available_packs, init_project
+from agent_eval.init import FRAMEWORKS, InitError, init_project, pack_catalog, pack_choices
 from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, judge_configuration, select_judges
+from agent_eval.pack_catalog import render_pack_catalog
 from agent_eval.protocol import Agent
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
 from agent_eval.runner import RunOptions, run_suite
@@ -74,10 +75,11 @@ def _add_target(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_source(parser: argparse.ArgumentParser) -> None:
+def _add_source(parser: argparse.ArgumentParser) -> argparse._MutuallyExclusiveGroup:
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--fixtures", type=Path, help="directory of YAML fixtures (default: fixtures/)")
     source.add_argument("--suite", type=Path, help="suite manifest written by `suite freeze`")
+    return source
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -95,12 +97,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="what agent.py is built for; `http` writes no adapter, your service speaks the contract",
     )
     init.add_argument("--name", help="agent name for identity and docs (default: the directory's name)")
+    pack_help = (pack_choices() or "none found here").replace("%", "%%")
     init.add_argument(
         "--pack",
         metavar="DOMAIN|DIR",
         help=(
             "start from a fixture pack instead of the single first fixture: a name under the repository's "
-            f"packs/ ({', '.join(available_packs()) or 'none found here'}) or a directory holding "
+            f"packs/ ({pack_help}) or a directory holding "
             "fixtures/*.yaml"
         ),
     )
@@ -219,8 +222,8 @@ def build_parser() -> argparse.ArgumentParser:
     freeze_p.add_argument("--fixtures", type=Path, default=Path("fixtures"))
     freeze_p.add_argument("--out", type=Path, default=Path("suites/default.yaml"))
     freeze_p.add_argument("--name", help="suite name (default: the file stem)")
-    listing = sub.add_parser("list", help="print id, version, title and behaviour of every fixture")
-    _add_source(listing)
+    listing = sub.add_parser("list", help="list fixtures or show the pack catalog")
+    _add_source(listing).add_argument("--packs", action="store_true", help="show the fixture pack catalog")
     calibrate_p = sub.add_parser("calibrate", help="measure the LLM judge against blind human labels")
     calibrate_sub = calibrate_p.add_subparsers(dest="calibrate_command", required=True)
     prepare_p = calibrate_sub.add_parser(
@@ -505,7 +508,17 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_list(args: argparse.Namespace) -> int:
-    """`list`: print id, version, title and behaviour of every fixture in a directory or a suite."""
+    """`list`: show the pack catalog or list fixtures in a directory or suite."""
+    if args.packs:
+        try:
+            packs = pack_catalog()
+        except (FixtureError, OSError) as exc:
+            raise CliError(f"pack catalog error: {exc}") from exc
+        if packs:
+            print(render_pack_catalog(packs))
+        else:
+            print("No packs found. See docs/packs.md in the source repository.")
+        return 0
     fixtures, _ = load_cases(args)
     for fixture in fixtures:
         print(f"{fixture.id}  v{fixture.version}  {fixture.title}")

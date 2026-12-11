@@ -25,7 +25,7 @@ a failure on top but never a pass. The output is a deterministic JSON +
 Markdown report you can diff between commits and gate on a committed baseline,
 so the evals live in CI next to the code, with no API key.
 
-The code is a reference design by Renzo Banegas: about 5,000 lines of typed
+The code is a reference design by Renzo Banegas: about 6,300 lines of typed
 Python in `agent_eval/` (a third of it the adapter kit and the `doctor` probe),
 small enough to read in an afternoon and copy from. Runtime dependencies are
 `pyyaml` and `requests`.
@@ -323,9 +323,13 @@ has the semantics and how to add a kind.
 
 ### Fixture packs
 
+Run `agent-eval list --packs` from a source checkout or editable install to
+compare capabilities, required tools and cards, and network requirements.
+
 Three domain suites under `packs/` show the doctrine applied where an agent's
 mistakes cost money, uptime or trust. Each pack is `fixtures/*.yaml` (one
-behaviour per file), a frozen `suite.yaml`, a `world.md` naming the tools,
+behaviour per file), a `pack.yaml` catalog entry, a frozen `suite.yaml`, a
+`world.md` naming the tools,
 context keys, fixed data and state the fixtures assume, and a README with one
 line per case and the bug -> fixture matrix of a scripted reference agent that
 passes the pack and carries four planted bugs:

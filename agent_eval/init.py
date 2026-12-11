@@ -17,7 +17,8 @@ from importlib import resources
 from pathlib import Path
 
 from agent_eval import __version__
-from agent_eval.fixtures import fixture_paths
+from agent_eval.fixtures import FixtureError, fixture_paths
+from agent_eval.pack_catalog import PackMetadata, load_pack_metadata
 from agent_eval.suites import freeze
 
 FRAMEWORKS = ("custom", "http", "pydantic-ai", "langgraph", "openai-agents", "claude-code", "codex")
@@ -153,6 +154,20 @@ def available_packs() -> list[str]:
     return sorted(p.name for p in PACKS_ROOT.iterdir() if (p / "fixtures").is_dir())
 
 
+def pack_catalog() -> list[PackMetadata]:
+    """Load metadata for every discoverable repository pack."""
+    return [load_pack_metadata(PACKS_ROOT / name / "pack.yaml") for name in available_packs()]
+
+
+def pack_choices() -> str:
+    """Summarize available packs and their capabilities for init help."""
+    try:
+        packs = pack_catalog()
+    except (FixtureError, OSError):
+        return ", ".join(available_packs())
+    return "; ".join(f"{pack.name} ({', '.join(pack.capabilities)})" for pack in packs)
+
+
 def pack_dir(pack: str) -> Path:
     """Resolve `--pack`: a directory holding `fixtures/*.yaml`, or a name under `packs/`."""
     candidate = Path(pack)
@@ -168,7 +183,7 @@ def pack_dir(pack: str) -> Path:
     )
     raise InitError(
         f"unknown pack {pack!r}: pass a directory holding fixtures/*.yaml, or a name under packs/ ({hint}); "
-        "docs/packs.md has the manual copy"
+        "see agent-eval init --help for capabilities and docs/packs.md for manual copying"
     )
 
 

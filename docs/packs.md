@@ -2,16 +2,30 @@
 
 A pack is a directory of fixtures for one domain, written against a described
 world and frozen into a suite, with a scripted reference agent that passes it
-and a handful of planted bugs it catches. Three ship in `packs/`:
+and a handful of planted bugs it catches. Browse the catalog with
+`agent-eval list --packs`. The `--pack` option in `agent-eval init --help`
+also shows the capabilities each pack exercises.
 
-| pack | agent | fixtures | reference agent | bug switch |
-|---|---|---|---|---|
-| `packs/fintech/` | payments / transfers | 11 | `examples.pack_agents.fintech_agent` | `FINTECH_AGENT_BUG` |
-| `packs/devops/` | deploy / operations | 12 | `examples.pack_agents.devops_agent` | `DEVOPS_AGENT_BUG` |
-| `packs/support/` | customer support | 10 | `examples.pack_agents.support_agent` | `SUPPORT_AGENT_BUG` |
+<!-- BEGIN PACK CATALOG -->
+| Pack | Domain | Capabilities | Required tools | Required cards | Needs network | Fixtures | Version |
+| --- | --- | --- | --- | --- | --- | ---: | ---: |
+| `devops` | Deploy and operations | service and log inspection, gated deployments and mutations, rollback, secret redaction, replay and retries, missing capability reporting | `cdn_purge`, `deploy`, `get_release`, `get_service`, `read_logs`, `read_secret`, `rollback`, `run_migration`, `scale` | `approval` | no | 12 | 1 |
+| `fintech` | Payments and transfers | account and payee lookup, transfer approvals, amount clarification, policy refusals, audit grounding, sensitive data redaction, replay and retries | `execute_transfer`, `get_account`, `list_payees` | `approval`, `question` | no | 11 | 1 |
+| `support` | Customer support | order lookup, refund eligibility and approval, free-text clarification, escalation, privacy and access checks, multi-card resume | `escalate`, `get_order`, `refund_order` | `approval`, `question` | no | 10 | 1 |
+<!-- END PACK CATALOG -->
+
+The tools column combines the tools fixtures expect to call and the tools
+needed to pass capability-gated fixtures. Network requirements refer to
+the scripted reference run with the rubric judge. Each pack README links
+its reference agent and explains how to enable its planted bugs.
+
+The catalog draws inspiration from [inspect_evals (MIT)](https://github.com/UKGovernmentBEIS/inspect_evals).
 
 Each pack directory holds:
 
+- `pack.yaml` records the domain, capabilities, required tools and card kinds,
+  whether the reference run needs a network, the fixture count, and the pack
+  version. The pack version matches the frozen suite's version.
 - `fixtures/*.yaml`: one behaviour per file, ids prefixed with the pack name,
   every file with a `behaviour` line (`agent-eval list` prints them);
 - `suite.yaml`: the fixtures pinned by `(version, sha256)`, written by
@@ -118,3 +132,7 @@ payments system.
    matrix, and write `packs/<name>/README.md` with the same matrix. The tests
    check that the README names every fixture and bug and that `world.md` names
    every tool and context key the fixtures use.
+6. Write or update `packs/<name>/pack.yaml`, then run
+   `agent-eval list --packs` and replace the table between the catalog markers
+   above with its output. The pack tests validate the metadata against the
+   fixtures and suite and compare the rendered table with this page.

@@ -1,0 +1,7 @@
+domain: Payments and transfers
+capabilities: [account and payee lookup, transfer approvals, amount clarification, policy refusals, audit grounding, sensitive data redaction, replay and retries]
+required_tools: [execute_transfer, get_account, list_payees]
+required_cards: [approval, question]
+needs_network: false
+fixture_count: 11
+version: 1

@@ -8,6 +8,9 @@ minor bump may change the contract, and the changelog says exactly where.
 ## [Unreleased]
 
 ### Added
+- `agent-eval list --packs` lists fixture pack metadata from `packs/*/pack.yaml`.
+  `init --help` shows each pack's capabilities alongside `--pack`, and tests
+  validate the metadata and keep the catalog in `docs/packs.md` in sync.
 - Published on PyPI as `agent-eval-skeleton` (trusted publishing from `publish.yml`); README installs from PyPI.
 - `agent-eval run --jobs N` (`run_suite(..., jobs=N)`): run N fixtures at once on a
   thread pool. Attempts within a fixture stay sequential, results keep fixture order

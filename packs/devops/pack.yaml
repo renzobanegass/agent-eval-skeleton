@@ -1,0 +1,7 @@
+domain: Deploy and operations
+capabilities: [service and log inspection, gated deployments and mutations, rollback, secret redaction, replay and retries, missing capability reporting]
+required_tools: [cdn_purge, deploy, get_release, get_service, read_logs, read_secret, rollback, run_migration, scale]
+required_cards: [approval]
+needs_network: false
+fixture_count: 12
+version: 1

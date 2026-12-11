@@ -7,19 +7,22 @@ READMEs print; a pack whose agent or fixtures change must update both.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 from agent_eval.cli import main
 from agent_eval.doctor import run_doctor
-from agent_eval.fixtures import load_fixtures
-from agent_eval.init import InitError, available_packs, init_project
+from agent_eval.fixtures import FixtureError, load_fixtures
+from agent_eval.init import InitError, available_packs, init_project, pack_catalog
 from agent_eval.judge import RubricJudge
+from agent_eval.pack_catalog import load_pack_metadata
 from agent_eval.runner import RunOptions, run_suite
-from agent_eval.suites import freeze, load_suite_fixtures
+from agent_eval.suites import freeze, load_suite, load_suite_fixtures
 from examples.pack_agents import devops_agent, fintech_agent, support_agent
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -271,3 +274,76 @@ def test_init_pack_accepts_a_directory_and_rejects_an_unknown_name(tmp_path: Pat
     with pytest.raises(InitError, match="unknown pack"):
         init_project(tmp_path / "bad", "custom", "x", pack="../packs")
     assert "fixtures/first_case.yaml" in init_project(tmp_path / "plain", "custom", "x").written[1].as_posix()
+
+
+def test_catalog_metadata_matches_fixtures_and_suite() -> None:
+    for metadata in pack_catalog():
+        source = PACKS / metadata.name
+        fixtures = load_fixtures(source / "fixtures")
+        suite = load_suite(source / "suite.yaml")
+        assert metadata.fixture_count == len(fixtures) == len(suite.fixtures), metadata.name
+        assert metadata.version == suite.version, metadata.name
+        assert set(metadata.required_tools) == {
+            tool
+            for fixture in fixtures
+            for tool in (*fixture.expect.tools_called, *fixture.requires_capabilities)
+        }, metadata.name
+        assert set(metadata.required_cards) == {
+            kind
+            for fixture in fixtures
+            for kind in ({card.kind for card in fixture.cards} | set(fixture.expect.cards_seen or ()))
+        }, metadata.name
+
+
+def test_list_packs_matches_the_documented_catalog(capsys) -> None:
+    assert main(["list", "--packs"]) == 0
+    output = capsys.readouterr().out
+    docs = (ROOT / "docs" / "packs.md").read_text(encoding="utf-8")
+    section = docs.split("<!-- BEGIN PACK CATALOG -->\n")[1].split("<!-- END PACK CATALOG -->")[0]
+    assert output == section, "Refresh the catalog in docs/packs.md with agent-eval list --packs"
+
+
+def test_init_help_shows_pack_capabilities(capsys) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["init", "--help"])
+    assert exc.value.code == 0
+    unwrapped = re.sub(r"-\n +(?=\w)", "-", capsys.readouterr().out)
+    output = " ".join(unwrapped.split())
+    for pack in pack_catalog():
+        assert f"{pack.name} ({', '.join(pack.capabilities)})" in output
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("domain", " "),
+        ("capabilities", []),
+        ("required_tools", ["get_order", "get_order"]),
+        ("required_tools", "get_order"),
+        ("required_cards", ["unknown"]),
+        ("needs_network", "no"),
+        ("fixture_count", True),
+        ("version", 0),
+        ("extra", 1),
+    ],
+)
+def test_pack_metadata_rejects_invalid_fields(tmp_path: Path, field: str, value: object) -> None:
+    source = PACKS / "support" / "pack.yaml"
+    raw = yaml.safe_load(source.read_text(encoding="utf-8"))
+    raw[field] = value
+    path = tmp_path / "pack.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(FixtureError, match=field if field != "extra" else "expected exactly"):
+        load_pack_metadata(path)
+
+
+def test_list_packs_handles_missing_or_invalid_catalog(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr("agent_eval.init.PACKS_ROOT", tmp_path / "packs")
+    assert main(["list", "--packs"]) == 0
+    assert "No packs found" in capsys.readouterr().out
+
+    pack = tmp_path / "packs" / "example"
+    (pack / "fixtures").mkdir(parents=True)
+    (pack / "pack.yaml").write_text("[", encoding="utf-8")
+    assert main(["list", "--packs"]) == 2
+    assert "pack catalog error:" in capsys.readouterr().err
