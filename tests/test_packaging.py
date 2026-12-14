@@ -127,7 +127,8 @@ def test_action_input_docs_match_metadata_and_mark_unreleased_inputs() -> None:
     rows = re.findall(r"^\| `([\w-]+)` \|(.+)$", table, re.MULTILINE)
     assert len(rows) == len(action_inputs)
     assert {name for name, _ in rows} == set(action_inputs)
-    if "agent-eval-skeleton@v0.6.0" in docs:
-        since_next_release = {name for name, row in rows if "since next release" in row}
-        assert {"pass-k", "gate-pass-k", "max-pass-k-drop", "min-trials"} <= since_next_release
-        assert {"comment-key", "allow-removed"} & set(action_inputs) <= since_next_release
+    from agent_eval import __version__
+
+    # The docs pin the action to the current release, so no input may still be marked unreleased.
+    assert f"agent-eval-skeleton@v{__version__}" in docs
+    assert "since next release" not in docs

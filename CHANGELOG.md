@@ -7,6 +7,8 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-14
+
 ### Added
 - `agent-eval list --packs` lists fixture pack metadata from `packs/*/pack.yaml`.
   `init --help` shows each pack's capabilities alongside `--pack`, and tests
@@ -641,7 +643,8 @@ minor bump may change the contract, and the changelog says exactly where.
   `publish_invalid`, `duplicate_answer`, `unexpected_card`), seven fixtures
   (three refusals), tests, `.github/workflows/evals.yml`.
 
-[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.4.0...v0.5.0

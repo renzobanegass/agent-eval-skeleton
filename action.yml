@@ -1,7 +1,7 @@
 # agent-eval-skeleton as a GitHub Action: run a suite against your agent, gate on a committed
 # baseline and post the delta as one pull-request comment. Documentation: docs/github-action.md.
 #
-#   - uses: renzobanegass/agent-eval-skeleton@v0.6.0
+#   - uses: renzobanegass/agent-eval-skeleton@v0.7.0
 #     with:
 #       agent: agent:agent              # or agent-url: http://127.0.0.1:8765
 #       suite: suites/default.yaml
@@ -95,7 +95,7 @@ inputs:
     description: >-
       pip requirement(s) that install the harness instead of this action's own checkout (the
       default, `pip install <action path>`, pins the harness to the ref you `uses:`). Example:
-      `agent-eval-skeleton==0.6.0`.
+      `agent-eval-skeleton==0.7.0`.
     required: false
     default: ""
   comment-key:

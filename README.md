@@ -474,7 +474,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-  - uses: renzobanegass/agent-eval-skeleton@v0.6.0
+  - uses: renzobanegass/agent-eval-skeleton@v0.7.0
     with:
       agent: agent:agent              # or agent-url: http://127.0.0.1:8765 (runs `doctor` first)
       suite: suites/default.yaml
