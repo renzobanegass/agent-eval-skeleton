@@ -232,6 +232,27 @@ print("Published")
     assert not set(run["not_applicable"]) & {c["name"] for c in run["verdicts"][0]["checks"]}
 
 
+def test_user_tool_spans_are_cards_not_tool_calls(offline):
+    # Claude Code reports its MCP calls as execute_tool spans, without results.
+    offline.append(
+        batch(
+            span(10**20, "a", "execute_tool", **{"tool.name": "request_approval", "tool.call.arguments": "{}"}),
+            span(10**20 + 1, "b", "execute_tool", **{"tool.name": "publish", "tool.call.arguments": "{}"}),
+        )
+    )
+    code = f"""
+import subprocess, sys
+subprocess.run([sys.executable, "-m", "agent_eval", "mcp-user"],
+               input={json.dumps(approval())!r}, text=True, stdout=subprocess.PIPE,check=True)
+print("Published")
+"""
+    result = run_attempt(Command(python(code)), APPROVE, [RubricJudge()], RunOptions())
+    assert [e.get("name") for e in result.transcript.events_of("tool_call")] == ["publish"]
+    run = result.to_dict("approve", 1)
+    assert "tool_results_paired" in run["not_applicable"]
+    assert "tool_results_paired" not in {c["name"] for c in run["verdicts"][0]["checks"]}
+
+
 def test_http_receiver():
     batches = []
     with receive(batches) as endpoint:
@@ -327,6 +348,16 @@ def test_elicitation_without_valid_confirmation(tmp_path, monkeypatch, capsys, r
     assert main(["mcp-user", "--session", str(session)]) == 0
     assert "unexpected_card" in capsys.readouterr().out
     assert json.loads((tmp_path / "cards.json").read_bytes())[0]["choice"] is None
+
+
+def test_no_elicitation_skips_confirmation(tmp_path, monkeypatch, capsys):
+    session = create_session(tmp_path, APPROVE.cards)
+    messages = [rpc("initialize", capabilities={"elicitation": {"form": {}}}), approval()]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(m) + "\n" for m in messages)))
+    assert main(["mcp-user", "--session", str(session), "--no-elicitation"]) == 0
+    out = capsys.readouterr().out
+    assert "elicitation/create" not in out and '"approved"' in out
+    assert json.loads((tmp_path / "cards.json").read_bytes())[0]["choice"] == "approve"
 
 
 def test_pending_elicitation_at_timeout(offline):

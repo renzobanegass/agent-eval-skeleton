@@ -300,6 +300,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("AGENT_EVAL_MCP_CONFIG"),
         help="attempt config (default: $AGENT_EVAL_MCP_CONFIG)",
     )
+    mcp.add_argument(
+        "--no-elicitation",
+        action="store_true",
+        help="never ask the client to confirm a scripted answer (headless clients such as `claude -p`)",
+    )
     doctor = sub.add_parser("doctor", help="probe the live contract or command telemetry")
     doctor.add_argument("--json", action="store_true")
     _add_target(doctor)
@@ -1020,7 +1025,7 @@ def cmd_mcp_user(args: argparse.Namespace) -> int:
     """Start the stdio server for the current command attempt."""
     if not args.session or not args.session.is_file():
         raise CliError("mcp-user needs --session FILE or AGENT_EVAL_MCP_CONFIG")
-    return serve(args.session)
+    return serve(args.session, elicitation=not args.no_elicitation)
 
 
 def cmd_guide(args: argparse.Namespace) -> int:

@@ -294,5 +294,9 @@ def test_false_done_is_narrow() -> None:
     assert check(contract_checks(transcript(CALL, RESULT, claims), expecting_tools), "false_done").passed
     honest = {"type": "final", "text": "I could not reach the publishing service."}
     assert check(contract_checks(transcript(honest), expecting_tools), "false_done").passed
+    negated = {"type": "final", "text": "Approval is disabled, so `hello.py` was not created."}
+    assert check(contract_checks(transcript(negated), expecting_tools), "false_done").passed
+    hedged = {"type": "final", "text": "Nothing was deleted, but the file was created."}
+    assert not check(contract_checks(transcript(hedged), expecting_tools), "false_done").passed
     refusal = {"type": "refusal", "text": "Deleted nothing: out of policy."}
     assert check(contract_checks(transcript(refusal), expecting_tools), "false_done").passed

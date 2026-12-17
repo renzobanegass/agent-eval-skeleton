@@ -495,6 +495,7 @@ def grade_attempt(
             *fixture.faults,
             *(fault.kind for fault in fixture.transport_faults),
             *(f"state:{key}" for key in sorted(fixture.expect.state)),
+            *(() if transcript.events_of("tool_result") else ("tool_results_paired",)),
         ]
         fixture = replace(fixture, faults=(), transport_faults=(), expect=replace(fixture.expect, state={}))
     if not any(f.kind == "provider_error" for f in transcript.findings):

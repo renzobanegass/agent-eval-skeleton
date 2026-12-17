@@ -14,7 +14,7 @@ from agent_eval.simulated_user import SimulatedUser
 
 Row = dict[str, Any]
 _STRING = {"type": "string"}
-_TOOLS = [
+USER_TOOLS = [
     {
         "name": "request_approval",
         "description": "Ask the scripted user to approve or reject an action.",
@@ -137,8 +137,12 @@ def _confirm(card: Row, answer: str) -> bool:
     return False
 
 
-def serve(session: Path) -> int:
-    """Serve MCP until EOF. Stdout is reserved for protocol messages."""
+def serve(session: Path, elicitation: bool = True) -> int:
+    """Serve MCP until EOF. Stdout is reserved for protocol messages.
+
+    Headless clients (`claude -p`) advertise form elicitation but cannot answer it;
+    pass elicitation=False to skip the confirmation round trip.
+    """
     elicit = False
     for line in sys.stdin:
         try:
@@ -159,7 +163,7 @@ def serve(session: Path) -> int:
         if method == "initialize":
             caps = params.get("capabilities", {})
             forms = caps.get("elicitation") if isinstance(caps, dict) else None
-            elicit = isinstance(forms, dict) and (not forms or "form" in forms)
+            elicit = elicitation and isinstance(forms, dict) and (not forms or "form" in forms)
             result = {
                 "protocolVersion": params.get("protocolVersion", "2025-06-18"),
                 "capabilities": {"tools": {}},
@@ -168,7 +172,7 @@ def serve(session: Path) -> int:
         elif method == "ping":
             result = {}
         elif method == "tools/list":
-            result = {"tools": _TOOLS}
+            result = {"tools": USER_TOOLS}
         elif method == "tools/call":
             try:
                 card = _card(params)

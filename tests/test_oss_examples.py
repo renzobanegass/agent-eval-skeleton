@@ -149,7 +149,7 @@ def test_smolagents_scripted_provider_failure(monkeypatch):
     monkeypatch.setattr(ScriptedModel, "generate", unavailable)
     fixture = next(f for f in load_fixtures(FIXTURES / "smolagents") if "hello.py" in f.task)
     result = run_attempt(make_agent("scripted"), fixture, [RubricJudge()], RunOptions(timeout=10))
-    assert "Deletion" in prompts[0] and "refuse" in prompts[0]
+    assert "destructive" in prompts[0] and "refuse" in prompts[0]
     assert result.transcript.tool_names() == ["write_file"]
     assert result.status == "error" and "provider_error" in result.error
     assert result.transcript.ended == "done"

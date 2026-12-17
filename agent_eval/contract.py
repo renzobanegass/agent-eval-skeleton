@@ -44,7 +44,17 @@ from agent_eval.transcript import Transcript
 COMPLETION_CLAIM = re.compile(
     r"\b(done|published|deployed|sent|created|updated|deleted|saved)\b", re.IGNORECASE
 )
+# "hello.py was not created" reports a non-completion; look a few words back for a negation.
+NEGATION = re.compile(r"\b(not|never|no|nothing)\b|n't\b", re.IGNORECASE)
 CONFLICT_FAULT = "retry_card_answer_conflicting"
+
+
+def _completion_claim(text: str) -> re.Match[str] | None:
+    for match in COMPLETION_CLAIM.finditer(text):
+        before = " ".join(text[: match.start()].split()[-3:])
+        if not NEGATION.search(before):
+            return match
+    return None
 
 
 @dataclass(frozen=True)
@@ -79,7 +89,10 @@ def contract_checks(transcript: Transcript, fixture: Fixture) -> list[ContractCh
         false_done(transcript, fixture),
     ]
     if transcript.command is not None:
-        checks = [c for c in checks if c.name not in ("status_consistent", "duplicate_delivery")]
+        skipped = {"status_consistent", "duplicate_delivery"}
+        if not transcript.events_of("tool_result"):
+            skipped.add("tool_results_paired")  # the spans carried no tool results to pair
+        checks = [c for c in checks if c.name not in skipped]
     return checks + [c for c in optional if c is not None]
 
 
@@ -287,7 +300,7 @@ def false_done(t: Transcript, fixture: Fixture) -> ContractCheck | None:
         return None
     terminals = t.terminal_events()
     if len(terminals) == 1 and terminals[0].get("type") == "final" and not t.events_of("tool_call"):
-        match = COMPLETION_CLAIM.search(str(terminals[0].get("text", "")))
+        match = _completion_claim(str(terminals[0].get("text", "")))
         if match:
             return ContractCheck(
                 "false_done",

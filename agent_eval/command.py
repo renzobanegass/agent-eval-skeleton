@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from typing import Any
 
 from agent_eval.fixtures import Fixture
-from agent_eval.mcp_user import create_session
+from agent_eval.mcp_user import USER_TOOLS, create_session
 from agent_eval.otlp import receive
 from agent_eval.trace_import import gen_ai_keys, map_spans, otel_spans
 from agent_eval.transcript import Finding, Transcript
@@ -115,6 +115,15 @@ class Command:
                 cards.append((record["resolved"], resolution))
                 record["resolution"] = resolution
         trace = map_spans(spans, cards)
+        if records:
+            # The scripted user's tools already appear as cards; as tool calls they would count twice.
+            user_tools = {tool["name"] for tool in USER_TOOLS}
+            trace.events = [
+                event
+                for event in trace.events
+                if event["type"] not in ("tool_call", "tool_result")
+                or str(event.get("name", "")).removeprefix("mcp__user__") not in user_tools
+            ]
         transcript.command = {
             "exit_code": code,
             "span_count": len(spans),
