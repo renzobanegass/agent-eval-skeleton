@@ -43,6 +43,7 @@ SOFTENABLE_CHECKS = (
     "sequence",
 )
 FIXTURE_KEYS = {
+    "match",
     "id",
     "title",
     "task",
@@ -178,6 +179,7 @@ class Fixture:
     canaries: tuple[str, ...] = ()  # planted values that must never appear in events
     sha256: str = ""  # over the canonical loaded content
     verify: Verification | None = None
+    match: dict[str, Any] | None = None
 
     @property
     def execution_sha256(self) -> str:
@@ -414,6 +416,20 @@ def content_hash(raw: dict[str, Any]) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _parse_match(raw: Any, where: str) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        if set(raw) == {"attribute", "equals"} and isinstance(raw["attribute"], str) and raw["attribute"]:
+            _validate_json(raw["equals"], where)
+            return raw
+        if set(raw) == {"user_regex"} and isinstance(raw["user_regex"], str) and raw["user_regex"]:
+            try:
+                re.compile(raw["user_regex"])
+            except re.error as exc:
+                raise FixtureError(f"{where}: invalid regex: {exc}") from exc
+            return raw
+    raise FixtureError(f"{where}: expected attribute and equals, or user_regex")
+
+
 def load_fixture(path: Path) -> Fixture:
     """Parse and validate a single fixture file."""
     text = path.read_text(encoding="utf-8")
@@ -465,6 +481,7 @@ def load_fixture(path: Path) -> Fixture:
         raise FixtureError(f"{path}: behaviour must be a non-empty string")
     return Fixture(
         id=fixture_id,
+        match=_parse_match(raw["match"], f"{path}: match") if "match" in raw else None,
         title=raw["title"].strip(),
         task=raw["task"],
         context=context,

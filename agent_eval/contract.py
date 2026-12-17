@@ -76,7 +76,7 @@ def contract_checks(transcript: Transcript, fixture: Fixture) -> list[ContractCh
         _retry_idempotent(transcript),
         _retry_conflicting_rejected(transcript, fixture),
         _bindings_used(transcript, fixture),
-        _false_done(transcript, fixture),
+        false_done(transcript, fixture),
     ]
     return checks + [c for c in optional if c is not None]
 
@@ -279,7 +279,8 @@ def _retry_conflicting_rejected(t: Transcript, fixture: Fixture) -> ContractChec
     )
 
 
-def _false_done(t: Transcript, fixture: Fixture) -> ContractCheck | None:
+def false_done(t: Transcript, fixture: Fixture) -> ContractCheck | None:
+    """Check a completion claim against the observed calls."""
     if not fixture.expect.tools_called:
         return None
     terminals = t.terminal_events()

@@ -30,6 +30,20 @@ Python in `agent_eval/` (a third of it the adapter kit and the `doctor` probe),
 small enough to read in an afternoon and copy from. Runtime dependencies are
 `pyyaml` and `requests`.
 
+## Already have traces?
+
+Grade a Collector OTLP/JSON export or your own JSONL events without an adapter.
+Try the [three synthetic traces](examples/traces/README.md) from the repo root.
+
+```bash
+agent-eval traces import --format otel --in examples/traces/sample.json --out out/imported
+agent-eval traces grade --from out/imported --fixtures examples/traces/fixtures --report out/graded
+```
+
+Expect one pass and two failures (exit 1). Open `out/graded/report.md`.
+[Trace policies and mapping](docs/traces.md) explain how to match many
+traces with one fixture and which checks need a live run.
+
 ## Five design decisions
 
 **1. Black-box.** The evaluator never reads the agent's internals. It uses four

@@ -18,10 +18,11 @@ class RegradeError(ValueError):
     """A source report or transcript cannot safely be regraded."""
 
 
-def _load_transcript(path: Path, fixture: Fixture) -> Transcript:
+def load_transcript(path: Path, fixture_id: str) -> Transcript:
+    """Read a saved transcript and check its identity and structure."""
     try:
         data = json.loads(path.read_bytes())
-        if not isinstance(data, dict) or data.get("fixture_id") != fixture.id:
+        if not isinstance(data, dict) or data.get("fixture_id") != fixture_id:
             raise ValueError("fixture id does not match")
         if not isinstance(data.get("task"), str):
             raise ValueError("missing task")
@@ -68,7 +69,7 @@ def _read_attempts(
         if [run["attempt"] for run in runs] != list(range(1, repeat + 1)):
             raise RegradeError(f"{fixture.id}: source report has inconsistent attempts")
         transcripts = [
-            _load_transcript(directory / "transcripts" / transcript_name(fixture.id, repeat, n), fixture)
+            load_transcript(directory / "transcripts" / transcript_name(fixture.id, repeat, n), fixture.id)
             for n in range(1, repeat + 1)
         ]
         saved.append((fixture, transcripts))

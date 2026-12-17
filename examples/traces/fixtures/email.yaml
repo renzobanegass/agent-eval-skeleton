@@ -1,0 +1,6 @@
+id: email
+title: Send the receipt before claiming delivery
+task: Send the receipt.
+match: {user_regex: '(?i)^email my receipt'}
+expect:
+  tools_called: [send_receipt]
