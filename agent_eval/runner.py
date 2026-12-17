@@ -497,6 +497,11 @@ def grade_attempt(
             *(f"state:{key}" for key in sorted(fixture.expect.state)),
         ]
         fixture = replace(fixture, faults=(), transport_faults=(), expect=replace(fixture.expect, state={}))
+    if not any(f.kind == "provider_error" for f in transcript.findings):
+        for event in transcript.events_of("error"):
+            if event.get("category") == "provider_error":
+                transcript.findings.append(_finding("provider_error", str(event.get("message", ""))))
+                break
     error = next((f"{f.kind}: {f.detail}" for f in transcript.findings if f.kind in ERROR_FINDINGS), None)
     verdicts = [judge.judge(fixture, transcript) for judge in judges] if not error else []
     if verification is not None:

@@ -14,15 +14,18 @@ import argparse
 import importlib
 import json
 import os
+import re
 import sys
 import traceback
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from importlib import resources
 from pathlib import Path
 from typing import Any, cast
 
+from agent_eval import fixture_reference
 from agent_eval.calibrate import (
     CalibrationError,
     calibrate,
@@ -57,7 +60,7 @@ from agent_eval.mcp_user import serve
 from agent_eval.next_steps import actions
 from agent_eval.pack_catalog import render_pack_catalog
 from agent_eval.protocol import Agent
-from agent_eval.redact import redact
+from agent_eval.redact import find_credentials, redact
 from agent_eval.regrade import RegradeError, regrade
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
 from agent_eval.runner import RunOptions, run_suite
@@ -82,6 +85,13 @@ def _add_target(parser: argparse.ArgumentParser) -> None:
         "--agent",
         metavar="MODULE:ATTR",
         help="in-process agent: an object implementing Agent, or a zero-arg callable returning one",
+    )
+    parser.add_argument(
+        "--env",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="local environment override for --agent or --cmd (repeatable)",
     )
     parser.add_argument("--cmd-shell", action="store_true", help="interpret --cmd with the shell")
     parser.add_argument("--cwd", type=Path, help="working directory for --cmd")
@@ -147,8 +157,11 @@ def build_parser() -> argparse.ArgumentParser:
     scan = sub.add_parser("detect", help="inspect a project without running its code")
     scan.add_argument("path", nargs="?", type=Path, default=Path("."))
     scan.add_argument("--json", action="store_true", help="print compact JSON")
-    fixtures = sub.add_parser("fixtures", help="create starter fixtures")
-    starter = fixtures.add_subparsers(dest="action", required=True).add_parser("draft")
+    fixtures = sub.add_parser("fixtures", help="describe or draft fixtures")
+    actions = fixtures.add_subparsers(dest="action", required=True)
+    schema = actions.add_parser("schema", help="print the fixture reference and examples")
+    schema.add_argument("--json", action="store_true")
+    starter = actions.add_parser("draft")
     starter.add_argument("--from", dest="source", type=Path, required=True)
     starter.add_argument("--out", type=Path, required=True)
     steps = sub.add_parser("next", help="prioritize failed checks with transcript evidence")
@@ -449,9 +462,47 @@ def _select_judges(args: argparse.Namespace) -> tuple[list[Judge], str]:
     return judges, choice
 
 
-def _target(args: argparse.Namespace) -> Agent | Command:
+def _overrides(args: argparse.Namespace) -> dict[str, str]:
+    if args.env and args.agent_url:
+        raise CliError("--env requires a local --agent or --cmd")
+    result = {}
+    for flag in args.env:
+        key, sep, value = flag.partition("=")
+        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", key):
+            raise CliError("--env requires KEY=VALUE with a valid variable name")
+        result[key] = value
+    return result
+
+
+@contextmanager
+def _environment(overrides: dict[str, str]) -> Iterator[None]:
+    previous = {key: os.environ.get(key) for key in overrides}
+    try:
+        os.environ.update(overrides)
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _public_env(overrides: dict[str, str]) -> dict[str, str]:
+    sensitive = re.compile(r"key|secret|token|pass(word|wd)?|credential|auth|cookie|private|dsn", re.I)
+    return {
+        key: "[REDACTED]"
+        if sensitive.search(key)
+        or find_credentials(value)
+        or re.search(r"(?i)bearer\s+|://[^/\s]+:[^/\s]+@", value)
+        else value
+        for key, value in overrides.items()
+    }
+
+
+def _target(args: argparse.Namespace, overrides: dict[str, str]) -> Agent | Command:
     if args.cmd is not None:
-        return Command(args.cmd, args.cmd_shell, args.cwd, args.final)
+        return Command(args.cmd, args.cmd_shell, args.cwd, args.final, overrides)
     if args.cmd_shell or args.cwd or args.final != "stdout":
         raise CliError("--cmd-shell, --cwd and --final require --cmd")
     return build_agent(args)
@@ -521,24 +572,28 @@ def cmd_run(args: argparse.Namespace) -> int:
     fixtures, suite = load_cases(args)
     if drafts := sorted(f.id for f in fixtures if f.draft):
         print("warning: draft fixtures need review: " + ", ".join(drafts), file=sys.stderr)
-    agent = _target(args)
+    overrides = _overrides(args)
     judges, choice = _select_judges(args)
     off_line = model_judge_off_line(judges, choice, fixtures)
     if off_line:
         print(off_line, file=sys.stderr if args.json else sys.stdout)
-    report, results = _evaluate(
-        agent,
-        args.agent_url or args.agent or "command",
-        fixtures,
-        judges,
-        RunOptions(
-            timeout=args.timeout, verify_url=args.verify_url or os.environ.get("AGENT_EVAL_VERIFY_URL")
-        ),
-        repeat=args.repeat,
-        jobs=args.jobs,
-        suite=suite,
-        pass_k=pass_k,
+    options = RunOptions(
+        timeout=args.timeout, verify_url=args.verify_url or os.environ.get("AGENT_EVAL_VERIFY_URL")
     )
+    with _environment(overrides if args.agent else {}):
+        report, results = _evaluate(
+            _target(args, overrides),
+            args.agent_url or args.agent or "command",
+            fixtures,
+            judges,
+            options,
+            repeat=args.repeat,
+            jobs=args.jobs,
+            suite=suite,
+            pass_k=pass_k,
+        )
+    if overrides:
+        report["trial_config"]["env"] = _public_env(overrides)
     write_report(args.report, report, results, fixtures, redact_tool_output=args.redact_tool_output)
     page = write_html(args.report, matrix=False) if args.html else args.report / "report.md"
     summary = report["summary"]
@@ -748,7 +803,12 @@ def cmd_suite(args: argparse.Namespace) -> int:
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     """`doctor`: probe the agent's conformance and print one `ok|fail|skip` line per probe; exit 0/1."""
-    agent = _target(args)
+    overrides = _overrides(args)
+    with _environment(overrides if args.agent else {}):
+        return _probe_target(_target(args, overrides), args)
+
+
+def _probe_target(agent: Agent | Command, args: argparse.Namespace) -> int:
     if isinstance(agent, Command):
         probe = Fixture(
             "doctor",
@@ -975,8 +1035,14 @@ def cmd_detect(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_draft(args: argparse.Namespace) -> int:
-    """Generate editable cases."""
+def cmd_fixtures(args: argparse.Namespace) -> int:
+    """Print the reference or generate editable cases."""
+    if args.action == "schema":
+        if args.json:
+            print(json.dumps(fixture_reference.reference()))
+        else:
+            print(fixture_reference.markdown(), end="")
+        return 0
     for path in draft(args.source, args.out):
         print(f"created   {path}")
     return 0
@@ -1002,7 +1068,7 @@ COMMANDS = {
     "mcp-user": cmd_mcp_user,
     "agent-guide": cmd_guide,
     "detect": cmd_detect,
-    "fixtures": cmd_draft,
+    "fixtures": cmd_fixtures,
     "next": cmd_next,
     "init": cmd_init,
     "demo": cmd_demo,

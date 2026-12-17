@@ -22,7 +22,7 @@ from agent_eval.transcript import Finding, Transcript
 STATUS_ORDER = ("pass", "blocked", "partial", "fail", "error")  # ascending severity
 FAILING_STATUSES = ("fail", "error")  # what makes `run` exit 1 (plus partial under --strict)
 #: Findings that mean the run could not be judged at all: the attempt is `error`, no judge runs.
-ERROR_FINDINGS = ("agent_error", "contract_violation", "agent_exception")
+ERROR_FINDINGS = ("provider_error", "agent_error", "contract_violation", "agent_exception")
 #: Findings the harness tolerates and reports: on their own they make the attempt `partial`, never `fail`.
 SOFT_FINDINGS = ("duplicate_delivery",)
 

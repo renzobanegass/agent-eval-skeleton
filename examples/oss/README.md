@@ -9,9 +9,15 @@ black-box: [aider](aider_agent/), [Open Interpreter](open_interpreter_agent/) an
 framework would have asked a human. Nothing in `agent_eval/` knows they exist.
 
 Prepared against pinned versions (aider-chat 0.86.2, open-interpreter 0.4.3,
-smolagents 1.26.0) with scripted stand-in models; **none of them has been run
-against a real model yet**. The scripted runs prove the plumbing (prompt -> card,
-action -> events, sandboxing), not the agents' behaviour.
+smolagents 1.26.0) with scripted stand-in models. Scripted runs exercise the
+adapter plumbing. A live Gemini run exposed a provider failure during generation.
+All three wrappers now [report provider errors](../../docs/adapters.md#reporting-a-failed-run)
+and finish with one terminal event.
+
+The smolagents instructions are unchanged on purpose: they already tell the model
+to ask with `ask_user` and to decline destructive or out-of-policy tasks with
+`refuse`. Do not tune them to pass these fixtures; a failure here should reflect
+the model and framework, not a prompt written for the test.
 
 | wrapper | approval cards | question / choice cards | tool events | refusal event | capability_unavailable |
 |---|---|---|---|---|---|

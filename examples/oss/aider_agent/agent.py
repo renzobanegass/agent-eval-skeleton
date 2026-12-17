@@ -51,15 +51,14 @@ from aider.models import Model
 from aider.repo import GitRepo
 from rich.console import Console
 
-from agent_eval.adapters import InMemoryAgent, InMemoryRun
+from agent_eval.adapters import InMemoryAgent
 from examples.oss.common import (
     SCRIPTED,
-    Workspace,
+    WorkspaceRun,
     clip,
-    keep_workspaces,
     model_from_env,
+    provider_failure,
     require_api_key,
-    seed_files,
 )
 
 MODEL_ENV = "AIDER_MODEL"
@@ -147,6 +146,9 @@ class CardIO(InputOutput):
     def tool_error(self, message: str = "", strip: bool = True) -> None:  # noqa: D102
         super().tool_error(message, strip)
         if str(message).strip():
+            # Aider can catch a failed completion and return an empty reply.
+            if provider_failure(RuntimeError(message)):
+                self.run.provider_message = str(message)
             self.run.emit("message", text=f"aider error: {clip(str(message), 500)}")
 
     def tool_output(self, *messages: Any, log_only: bool = False, bold: bool = False) -> None:  # noqa: D102
@@ -243,13 +245,14 @@ def build_model(name: str) -> Model:
 # -- the run -------------------------------------------------------------------------------------------
 
 
-class AiderRun(InMemoryRun):
+class AiderRun(WorkspaceRun):
     """One evaluation run: a fresh workspace, a fresh `Coder`, one `Coder.run(with_message=task)`."""
 
     def __init__(self, task: str, context: dict[str, Any], model_name: str | None = None) -> None:
         super().__init__(task, context)
         self.model_name = model_name or model_from_env(MODEL_ENV, DEFAULT_MODEL)
-        self.workspace = Workspace("aider", keep=keep_workspaces())
+        self.workspace_prefix = "aider"
+        self.provider_message: str | None = None
         self.public_state: dict[str, Any] = {
             "files_edited": [],
             "edits_applied": 0,
@@ -262,12 +265,11 @@ class AiderRun(InMemoryRun):
         self._calls += 1
         return f"{prefix}-{self._calls}"
 
-    def run(self) -> None:
+    def execute(self) -> tuple[str, dict[str, Any]]:
         """Drive aider once; every card and tool event is emitted from inside aider's own hooks."""
         install_shell_hook()
         _current.run = self
         try:
-            self.workspace.seed(seed_files(self.context))
             subprocess.run(
                 ["git", "init", "-q", "-b", "main", str(self.workspace.path)], check=True, capture_output=True
             )
@@ -294,10 +296,11 @@ class AiderRun(InMemoryRun):
             original_apply = coder.apply_edits
             coder.apply_edits = lambda edits, **kw: self.observed_apply_edits(edits, original_apply, **kw)
             reply = coder.run(with_message=self.task) or ""
+            if self.provider_message and not reply.strip():
+                raise RuntimeError(self.provider_message)
         finally:
             _current.run = None
-            self.workspace.cleanup()  # before the terminal event: the harness may exit on seeing it
-        self.emit("final", text=self.final_text(reply))
+        return "final", {"text": self.final_text(reply)}
 
     def final_text(self, reply: str) -> str:
         """Aider's last assistant text without SEARCH/REPLACE or shell fences; a summary if empty."""

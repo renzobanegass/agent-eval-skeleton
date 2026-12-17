@@ -9,7 +9,7 @@ import signal
 import subprocess
 import time
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from typing import Any
@@ -29,6 +29,7 @@ class Command:
     shell: bool = False
     cwd: Path | None = None
     final: str = "stdout"
+    env: dict[str, str] = field(default_factory=dict, repr=False)
 
     def _execute(self, task: str, env: dict[str, str], halt: Path, timeout: float) -> tuple[int, str, bool]:
         args: str | list[str]
@@ -81,7 +82,7 @@ class Command:
                 directory = Path(folder).resolve()
                 session = create_session(directory, fixture.cards)
                 env = dict(
-                    os.environ,
+                    {**os.environ, **self.env},
                     OTEL_EXPORTER_OTLP_ENDPOINT=endpoint,
                     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=endpoint + "/v1/traces",
                     OTEL_EXPORTER_OTLP_PROTOCOL="http/json",

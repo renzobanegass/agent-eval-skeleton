@@ -8,6 +8,10 @@ minor bump may change the contract, and the changelog says exactly where.
 ## [Unreleased]
 
 ### Added
+- `fixtures schema [--json]` describes all fixture and expectation keys with
+  four examples, also included in `agent-guide` and the Claude Code skill.
+- Repeatable `--env KEY=VALUE` on `run` and `doctor` for local Python and
+  command targets. Trial configuration masks sensitive names and credential shapes.
 - [Command mode](docs/zero-integration.md) runs an agent with `--cmd`, collects
   OTLP/HTTP JSON and grades stdout or the last reply. `doctor --cmd` checks
   the wiring. `mcp-user` answers scripted approvals and questions over stdio.
@@ -20,6 +24,11 @@ minor bump may change the contract, and the changelog says exactly where.
 - [`agent-eval traces import` and `traces grade`](docs/traces.md) turn
   Collector OTLP/JSON or native JSONL events into redacted transcripts
   and grade them against fixture policies without a running agent.
+
+### Fixed
+- OSS wrappers end exceptions with one terminal event. Transient provider errors
+  report `provider_error` with status `error`. Smolagents now describes its
+  workspace policy and when to use the refusal tool before inspecting files.
 
 ## [0.7.0] — 2026-12-14
 

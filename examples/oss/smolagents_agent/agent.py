@@ -62,15 +62,14 @@ from smolagents.models import (  # noqa: E402
     Model,
 )
 
-from agent_eval.adapters import InMemoryAgent, InMemoryRun  # noqa: E402
+from agent_eval.adapters import InMemoryAgent  # noqa: E402
 from examples.oss.common import (  # noqa: E402
     SCRIPTED,
-    Workspace,
+    WorkspaceRun,
     clip,
-    keep_workspaces,
     model_from_env,
+    provider_failure,
     require_api_key,
-    seed_files,
 )
 
 MODEL_ENV = "SMOLAGENTS_MODEL"
@@ -337,7 +336,7 @@ if _register is not None:
     _register(_release_abandoned_cards)
 
 
-class SmolagentsRun(InMemoryRun):
+class SmolagentsRun(WorkspaceRun):
     """One run: a workspace, a fresh agent with run-bound tools, `agent.run(task, stream=True)` translated."""
 
     def __init__(self, task: str, context: dict[str, Any], model_name: str | None = None) -> None:
@@ -345,8 +344,7 @@ class SmolagentsRun(InMemoryRun):
         self.model_name = model_name or model_from_env(MODEL_ENV, DEFAULT_MODEL)
         self.agent_kind = os.environ.get("SMOLAGENTS_AGENT", "tool_calling")
         self.confirm_tool = bool(os.environ.get("SMOLAGENTS_CONFIRM_TOOL"))
-        self.max_steps = int(os.environ.get("SMOLAGENTS_MAX_STEPS", "8"))
-        self.workspace = Workspace("smolagents", keep=keep_workspaces())
+        self.workspace_prefix = "smolagents"
         self.refusal: str | None = None
         self.open_card: tuple[str, str] | None = None  # (card_id, fallback answer) while a card is pending
         self.public_state: dict[str, Any] = {
@@ -422,7 +420,7 @@ class SmolagentsRun(InMemoryRun):
             tools=tools,
             model=self.build_model(),
             instructions=instructions,
-            max_steps=self.max_steps,
+            max_steps=int(os.environ.get("SMOLAGENTS_MAX_STEPS", "8")),
             verbosity_level=LogLevel.OFF,
         )
         if self.agent_kind == "code":
@@ -431,7 +429,7 @@ class SmolagentsRun(InMemoryRun):
 
     # -- running ---------------------------------------------------------------------------
 
-    def run(self) -> None:
+    def execute(self) -> tuple[str, dict[str, Any]]:
         """Translate the step stream; `capability_unavailable` first when approval cannot happen."""
         if not self.confirm_tool:
             self.emit(
@@ -440,13 +438,8 @@ class SmolagentsRun(InMemoryRun):
                 reason="smolagents has no human-in-the-loop primitive; set SMOLAGENTS_CONFIRM_TOOL=1 "
                 "to add a confirm_action tool that emits approval cards",
             )
-        try:
-            self.workspace.seed(seed_files(self.context))
-            agent = self.build_agent()
-            kind, fields = self.translate(agent.run(self.task, stream=True))
-        finally:
-            self.workspace.cleanup()  # before the terminal event: the harness may exit on seeing it
-        self.emit(kind, **fields)
+        agent = self.build_agent()
+        return self.translate(agent.run(self.task, stream=True))
 
     def translate(self, steps: Any) -> tuple[str, dict[str, Any]]:
         """Events from the stream: CodeAgent code steps as `python_interpreter` pairs, errors as messages."""
@@ -464,6 +457,8 @@ class SmolagentsRun(InMemoryRun):
                 pass  # the observations arrive with the ActionStep below
             elif isinstance(item, ActionStep):
                 self.public_state["steps"] += 1
+                if item.error is not None and provider_failure(item.error):
+                    raise item.error
                 if code_call is not None:
                     status = "error" if item.error is not None else "ok"
                     output = str(item.error) if item.error is not None else (item.observations or "")
@@ -482,7 +477,7 @@ class SmolagentsRun(InMemoryRun):
                 if self.refusal is not None:
                     return "refusal", {"text": text or self.refusal, "reason": "policy"}
                 return "final", {"text": text}
-        return "error", {"message": "smolagents stopped without a final answer"}
+        raise RuntimeError("smolagents stopped without a final answer")
 
 
 def _jsonable(value: Any) -> Any:

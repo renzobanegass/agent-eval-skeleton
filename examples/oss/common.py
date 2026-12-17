@@ -8,10 +8,15 @@ from __future__ import annotations
 
 import atexit
 import os
+import re
 import shutil
 import tempfile
 import weakref
 from pathlib import Path
+from typing import Any
+
+from agent_eval.adapters import InMemoryRun
+from agent_eval.redact import redact_text
 
 #: Sentinel model name that selects a wrapper's scripted stand-in (no key, no network).
 SCRIPTED = "scripted"
@@ -123,3 +128,56 @@ def seed_files(context: dict[str, object]) -> dict[str, str]:
 def clip(text: str, limit: int = 2000) -> str:
     """`text` cut to `limit` characters with a marker, so events stay small."""
     return text if len(text) <= limit else text[:limit] + f"... [{len(text) - limit} more chars]"
+
+
+_PROVIDER_MESSAGE = re.compile(
+    r"\bUNAVAILABLE\b|(?i:rate[ _-]?limit|service unavailable|too many requests|"
+    r"(?:^|\bhttp(?:/\d(?:\.\d)?)?|\bstatus(?: code)?|\berror(?: code)?|\bcode)"
+    r"[: =-]*(?:429|5\d\d)\b|\b(?:429|5\d\d) (?:server error|bad gateway|gateway timeout))"
+)
+
+
+def provider_failure(exc: BaseException) -> bool:
+    """Recognize transient provider failures through framework exception chains."""
+    seen = set()
+    while id(exc) not in seen:
+        seen.add(id(exc))
+        response = getattr(exc, "response", None)
+        for source in (exc, response):
+            for attr in ("status_code", "status", "code"):
+                if re.fullmatch(r"429|5\d\d", str(getattr(source, attr, None))):
+                    return True
+        if _PROVIDER_MESSAGE.search(str(exc)) or _PROVIDER_MESSAGE.search(type(exc).__name__):
+            return True
+        cause = exc.__cause__ or exc.__context__
+        if cause is None:
+            break
+        exc = cause
+    return False
+
+
+class WorkspaceRun(InMemoryRun):
+    """Publish exactly one terminal event after framework and workspace cleanup."""
+
+    workspace_prefix: str
+
+    def execute(self) -> tuple[str, dict[str, Any]]:
+        raise NotImplementedError
+
+    def run(self) -> None:
+        try:
+            self.workspace = Workspace(self.workspace_prefix, keep=keep_workspaces())
+            try:
+                self.workspace.seed(seed_files(self.context))
+                kind, fields = self.execute()
+            finally:
+                self.workspace.cleanup()
+        except Exception as exc:
+            category = "provider_error" if provider_failure(exc) else "agent_error"
+            message = clip(redact_text(f"{type(exc).__name__}: {exc}"), 500)
+            # emit("error") alone marks the run done. Keep both events in one poll.
+            with self._lock:
+                self.emit("error", category=category, message=message)
+                self.emit("final", text=f"Run stopped ({category}): {message}")
+            return
+        self.emit(kind, **fields)

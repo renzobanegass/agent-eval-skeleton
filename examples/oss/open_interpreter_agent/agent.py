@@ -49,15 +49,13 @@ from interpreter import OpenInterpreter  # noqa: E402
 from interpreter.core.computer.terminal.languages.python import Python  # noqa: E402
 from interpreter.core.computer.terminal.languages.shell import Shell  # noqa: E402
 
-from agent_eval.adapters import InMemoryAgent, InMemoryRun  # noqa: E402
+from agent_eval.adapters import InMemoryAgent  # noqa: E402
 from examples.oss.common import (  # noqa: E402
     SCRIPTED,
-    Workspace,
+    WorkspaceRun,
     clip,
-    keep_workspaces,
     model_from_env,
     require_api_key,
-    seed_files,
 )
 
 MODEL_ENV = "OPEN_INTERPRETER_MODEL"
@@ -131,15 +129,14 @@ class ScriptedCompletions:
 # -- the run ----------------------------------------------------------------------------------------
 
 
-class OpenInterpreterRun(InMemoryRun):
+class OpenInterpreterRun(WorkspaceRun):
     """One run: a private `OpenInterpreter`, a private workspace, one `chat()` consumed chunk by chunk."""
 
     def __init__(self, task: str, context: dict[str, Any], model_name: str | None = None) -> None:
         super().__init__(task, context)
         self.model_name = model_name or model_from_env(MODEL_ENV, DEFAULT_MODEL)
         self.auto_run = bool(os.environ.get("OPEN_INTERPRETER_AUTO_RUN"))
-        self.max_blocks = int(os.environ.get("OPEN_INTERPRETER_MAX_BLOCKS", "8"))
-        self.workspace = Workspace("open-interpreter", keep=keep_workspaces())
+        self.workspace_prefix = "open-interpreter"
         self.public_state: dict[str, Any] = {"code_blocks_run": 0, "declined": 0, "languages": []}
 
     def build_interpreter(self) -> OpenInterpreter:
@@ -169,11 +166,11 @@ class OpenInterpreterRun(InMemoryRun):
             oi.llm.model = self.model_name
         return oi
 
-    def run(self) -> None:
+    def execute(self) -> tuple[str, dict[str, Any]]:
         """Seed the workspace, point both interpreters at it, then translate the chat stream."""
+        self.max_blocks = int(os.environ.get("OPEN_INTERPRETER_MAX_BLOCKS", "8"))
         oi: OpenInterpreter | None = None
         try:
-            self.workspace.seed(seed_files(self.context))
             oi = self.build_interpreter()
             ws = str(self.workspace.path)
             oi.computer.run("python", f"import os; os.chdir({ws!r})")
@@ -183,8 +180,7 @@ class OpenInterpreterRun(InMemoryRun):
             if oi is not None:
                 with contextlib.suppress(Exception):  # best-effort cleanup of the kernel and shell processes
                     oi.computer.terminate()
-            self.workspace.cleanup()  # before the terminal event: the harness may exit on seeing it
-        self.emit(kind, **fields)
+        return kind, fields
 
     def translate(
         self, oi: OpenInterpreter, chunks: Generator[dict[str, Any], None, None]
@@ -245,9 +241,7 @@ class OpenInterpreterRun(InMemoryRun):
                         blocks += 1
                         if blocks >= self.max_blocks:
                             chunks.close()
-                            return "error", {
-                                "message": f"loop guard: {blocks} code blocks without a final answer"
-                            }
+                            raise RuntimeError(f"loop guard: {blocks} code blocks without a final answer")
                 elif fmt == "output":
                     console += str(chunk.get("content", ""))
         if call_id is not None:  # the stream ended mid-execution; close the pair

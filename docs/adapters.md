@@ -21,6 +21,25 @@ shows where the seams are, against framework APIs as documented at the time of
 writing, and will need adjusting to your versions. Run `agent-eval doctor`
 against whatever you build; it probes exactly the things adapters get wrong.
 
+## Reporting a failed run
+
+An `error` event describes a failure. Only `final` and `refusal` count as terminal
+events. The [OSS wrappers](../examples/oss/common.py) finish cleanup and publish
+an `error` followed by one `final` explaining why the run stopped. They hold the
+journal lock across both writes because `InMemoryRun.emit("error", ...)` sets
+the status to `failed` and a poll could otherwise see a finished run too early.
+Reserve `refusal` for the agent's decision to decline a request.
+
+For a transient model service failure, send an error like
+`{"type":"error","category":"provider_error","message":"HTTP 503 UNAVAILABLE"}`.
+The OSS adapters recognize HTTP 429 and 5xx, UNAVAILABLE and rate-limit
+errors, including wrapped exceptions. The runner records a `provider_error`
+finding in the transcript and an attempt with status `error` and a
+`provider_error:` diagnostic. It skips judges for that attempt. Ordinary
+wrapper errors fail the rubric's `no_error_events` check (`fail`). Both
+statuses produce a nonzero run exit. Plain agent text never selects the
+provider category.
+
 ## The kit
 
 ```python

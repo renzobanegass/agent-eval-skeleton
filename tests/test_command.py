@@ -400,3 +400,18 @@ expect:
             assert run["exit_code"] == 0 and run["status"] == "pass"
             assert {"delay_ms", "state:published", "retry_card_answer"} <= set(run["not_applicable"])
             assert run["faults"] == []
+
+
+def test_cli_child_environment(offline, tmp_path):
+    marker = tmp_path / "marker"
+    code = f"import os, pathlib; pathlib.Path({str(marker)!r}).write_text(os.environ['SWITCH']); print('ok')"
+    flags = ["--cmd", python(code), "--env", "SWITCH=x y", "--env", "API_KEY=fake-value"]
+    assert main(["doctor", *flags]) == 1  # This child sends no spans.
+    assert marker.read_text() == "x y"
+    marker.unlink()
+    (tmp_path / "case.yaml").write_text("id: env\ntitle: Environment\ntask: Read switch\n")
+    report = tmp_path / "report"
+    assert main(["run", *flags, "--fixtures", str(tmp_path), "--report", str(report), "--judge", "none"]) == 0
+    assert marker.read_text() == "x y"
+    env = json.loads((report / "report.json").read_text())["trial_config"]["env"]
+    assert env == {"SWITCH": "x y", "API_KEY": "[REDACTED]"}

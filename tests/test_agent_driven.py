@@ -331,3 +331,89 @@ def test_next_repeated_attempts_and_blockers(tmp_path, capsys, monkeypatch):
     assert "accepted" in items[1]["excerpt"]
     assert "waiting_for_user" in items[2]["excerpt"]
     assert items[-1]["detail"] == "billing"
+
+
+def test_fixture_reference_matches_parser_and_guides(tmp_path, capsys):
+    import re
+    from dataclasses import fields
+
+    import yaml
+
+    from agent_eval.fixtures import EXPECT_KEYS, FIXTURE_KEYS, Expectation, load_fixture
+
+    assert main(["fixtures", "schema", "--json"]) == 0
+    schema = json.loads(capsys.readouterr().out)
+    assert set(schema["top_level"]) == FIXTURE_KEYS
+    assert set(schema["expect"]) == EXPECT_KEYS == {field.name for field in fields(Expectation)}
+    assert main(["fixtures", "schema"]) == 0
+    reference = capsys.readouterr().out
+    for guide in ("AGENTS.md", "skills/agent-eval/SKILL.md"):
+        assert reference in (ROOT / "agent_eval" / guide).read_text()
+    blocks = re.findall(r"```yaml\n(.*?)```", reference, re.S)
+    assert len(blocks) == 4
+    assert [yaml.safe_load(block) for block in blocks] == schema["examples"]
+    for block in blocks:
+        path = tmp_path / "example.yaml"
+        path.write_text(block)
+        load_fixture(path)
+
+
+def test_local_env(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("BUG_MODE", "original")
+    monkeypatch.delenv("LOCAL_TOKEN", raising=False)
+    (tmp_path / "env_probe.py").write_text(
+        "import os\n"
+        "from agent_eval.demo_agent import healthy\n"
+        "assert os.environ['BUG_MODE'] == 'a=b'\n"
+        "def make():\n"
+        "    assert os.environ['LOCAL_TOKEN'] == 'opaque-secret'\n"
+        "    return healthy()\n"
+    )
+    shaped = "sk-" + "a" * 30
+    flags = [
+        "--agent",
+        "env_probe:make",
+        "--env",
+        "BUG_MODE=0",
+        "--env",
+        "BUG_MODE=a=b",
+        "--env",
+        "LOCAL_TOKEN=opaque-secret",
+        "--env",
+        "OTHER=" + shaped,
+    ]
+    assert main(["doctor", *flags]) == 0
+    assert os.environ["BUG_MODE"] == "original" and "LOCAL_TOKEN" not in os.environ
+    report = tmp_path / "report"
+    assert (
+        main(
+            [
+                "run",
+                *flags,
+                "--fixtures",
+                str(ROOT / "agent_eval/demo_fixtures"),
+                "--judge",
+                "none",
+                "--report",
+                str(report),
+                "--html",
+            ]
+        )
+        == 0
+    )
+    assert os.environ["BUG_MODE"] == "original" and "LOCAL_TOKEN" not in os.environ
+    config = json.loads((report / "report.json").read_text())["trial_config"]
+    assert config["env"] == {"BUG_MODE": "a=b", "LOCAL_TOKEN": "[REDACTED]", "OTHER": "[REDACTED]"}
+    for file in report.rglob("*"):
+        if file.is_file():
+            assert b"opaque-secret" not in file.read_bytes() and shaped.encode() not in file.read_bytes()
+
+
+def test_invalid_env(capsys):
+    for bad in ("missing-value", "=private", "1X=private"):
+        assert main(["doctor", "--agent", AGENT, "--env", bad]) == 2
+        assert "private" not in capsys.readouterr().err
+    assert main(["run", "--agent-url", "http://127.0.0.1", "--env", "BUG=1"]) == 2

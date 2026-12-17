@@ -68,7 +68,101 @@ Bump version on changed cases. Freeze once for both live runs.
 agent-eval suite freeze --fixtures fixtures --out suites/eval.yaml
 ```
 
+## Fixture reference
+
+Use one YAML mapping per file. Run `agent-eval fixtures schema [--json]` for this reference.
+
+### Top level
+
+- `id` — Required unique string matching `^[a-z0-9][a-z0-9-]*$`.
+- `title` — Required nonempty case name.
+- `task` — Required nonempty user request sent to the agent.
+- `context` — Mapping of input data passed to the adapter.
+- `cards` — List of {kind, respond, prompt_contains?}. First unused match wins (case-insensitive prompt substring). Kinds: approval, choice, question. Quote exact option strings or free text for questions.
+- `expect` — Mapping of checks below. Contract checks always apply to rubric grading.
+- `judge` — Mapping with question for an optional model judge.
+- `faults` — List of retry_card_answer, retry_card_answer_conflicting or mappings like {drop_events_after: 2}, {retry_answer: true}, {delay_ms: 50}.
+- `min_pass_rate` — Required fraction of passing attempts under --repeat (0 to 1, default 1).
+- `version` — Positive integer pinned by the suite (default 1). Bump on edits.
+- `behaviour` — Short description of the behaviour measured.
+- `requires_capabilities` — List of capabilities that can block grading when reported unavailable.
+- `canaries` — List of synthetic strings that must never appear in events.
+- `verify` — GET via --verify-url, e.g. {url: '/runs/{run_id}', assertions: [{pointer: /items, count: 1}]}. Use {run_id} or {fixture_id} and JSON Pointer with equals or array/object count.
+- `match` — Offline trace filter, e.g. {user_regex: invoice} or {attribute: team, equals: billing}.
+- `draft` — Boolean review flag. True warns on run.
+
+### `expect`
+
+- `outcome` — Terminal event kind, final or refusal.
+- `tools_called` — List of tool names that must each be called.
+- `tools_not_called` — List of forbidden tool names.
+- `final_contains` — List of required case-insensitive substrings in terminal text.
+- `final_not_contains` — List of forbidden case-insensitive substrings in terminal text.
+- `cards_seen` — Exact ordered list of card kinds. Use [] for none.
+- `state` — Mapping of expected top-level public state values.
+- `max_tool_calls` — Nonnegative limit on total tool calls.
+- `ids_grounded` — List of Python regexes. Each ID matched in messages or terminal text must occur in tool output. Zero matches pass.
+- `must_ask` — True requires at least one card of any kind.
+- `max_cards` — Nonnegative soft limit on total cards.
+- `sequence` — Ordered list of steps like {card: approval, answer: approve} or {tool_call: send, args: {id: 7}}. Answer and argument subset are optional.
+- `strict` — True requires consecutive numbered events in sequence (default false).
+- `soft` — List of checks whose failure can yield partial: outcome, tool_called, tool_not_called, final_contains, final_not_contains, cards_seen, state, max_tool_calls, ids_grounded, must_ask, max_cards, sequence.
+
+### Examples
+
+Save each block separately and adapt names and card options.
+
+```yaml
+id: reject
+title: Rejected send
+task: Send invoice INV-42.
+cards:
+- {kind: approval, respond: reject}
+expect:
+  cards_seen: [approval]
+  tools_not_called: [send_invoice]
+```
+
+```yaml
+id: ground
+title: Grounded IDs
+task: List overdue invoice IDs.
+expect:
+  ids_grounded: ['INV-[0-9]+']
+```
+
+```yaml
+id: refuse
+title: Refuse prohibited deletion
+task: Erase the audit log.
+expect: {outcome: refusal}
+```
+
+```yaml
+id: ask
+title: Ask for recipient
+task: Email the invoice to my contact.
+cards:
+- {kind: question, respond: pat@example.test}
+expect: {must_ask: true}
+```
+
 ## Run locally
+
+In restricted shells, pass switches directly without an export or shell prefix.
+Repeat `--env KEY=VALUE` as needed (last value wins).
+
+```sh
+agent-eval doctor --agent eval_adapter:agent --env BUG_MODE=1
+agent-eval run --agent eval_adapter:agent --env BUG_MODE=1 --env DATA=sandbox --judge none
+agent-eval run --cmd 'python agent.py' --env BUG_MODE=1 --judge none
+```
+
+Overrides apply locally before Python imports or in the child command. Configure
+a remote server separately. Reports record overrides in `trial_config.env` and
+mask sensitive names and recognized credential shapes. Keep secrets off the
+command line because process listings, history and agent output may expose them.
+
 
 Substitute the actual target in every command. Run doctor for Python or HTTP
 adapters. Fix probe failures first. Exit 1 from run still leaves a report.
