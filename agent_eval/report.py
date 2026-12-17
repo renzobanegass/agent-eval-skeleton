@@ -290,7 +290,8 @@ def format_faults(faults: list[Any]) -> str:
     return ", ".join(parts)
 
 
-def _tool_calls_cell(fx: dict[str, Any]) -> str:
+def format_tool_calls(fx: dict[str, Any]) -> str:
+    """Show a single count or min/median/max across attempts."""
     stats = fx.get("tool_calls")
     if not stats:
         return "—"
@@ -353,7 +354,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         if repeat > 1:
             status += f" ({fx['passes']}/{fx['attempts']}, {format_interval(tuple(fx['wilson_95']))})"
         lines.append(
-            f"| {fx['id']} | {status} | {passed}/{len(checks)} | {_tool_calls_cell(fx)} | "
+            f"| {fx['id']} | {status} | {passed}/{len(checks)} | {format_tool_calls(fx)} | "
             f"{'; '.join(fixture_notes(fx))} |"
         )
     lines += ["", "## Details", ""]

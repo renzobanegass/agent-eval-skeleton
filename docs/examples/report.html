@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent eval report</title>
+<style>
+:root {color-scheme:light dark; --line:#ced7e1; --link:#165599; --good:#107044;
+       --bad:#b02132; --warn:#885200; --tint:#f2f6fa}
+@media (prefers-color-scheme:dark) {
+  :root {--line:#485362; --link:#8dcaff; --good:#79e6ae;
+         --bad:#ff939a; --warn:#ffd184; --tint:#232d38}
+}
+body {max-width:68rem; margin:auto; padding:1rem 4%; font:1rem/1.55 system-ui; overflow-wrap:anywhere}
+a {color:var(--link); text-underline-offset:.2em}
+h1,h2,h3,p {margin:.75rem 0}
+section {margin:2rem 0}
+div {overflow-x:auto; margin:1.5rem 0}
+table {width:100%; border-collapse:collapse; text-align:left; overflow-wrap:normal}
+th,td {padding:.7rem; border-bottom:1px solid var(--line); vertical-align:top}
+thead,summary:hover {background:var(--tint)}
+.pass {color:var(--good)}
+.fail,.error {color:var(--bad)}
+.partial,.blocked {color:var(--warn)}
+details {border:1px solid var(--line); border-radius:.5rem; margin:.75rem 0; padding:0 1rem}
+summary {cursor:pointer; padding:1rem; margin:0 -1rem; font-weight:600}
+:target {outline:2px solid var(--link); outline-offset:3px}
+ol {padding-left:1.75rem}
+ol li {padding:0 0 1rem 1rem; border-left:2px solid var(--line)}
+pre {white-space:pre-wrap; margin:.25rem 0; font:inherit}
+code {white-space:pre-wrap}
+</style></head><body><main>
+<h1 id="top">Agent eval report</h1>
+<section id="run"><h2>agent_eval.demo_agent:buggy</h2>
+<p>demo-agent 0.1 · Date not recorded</p>
+<p><b>2 fixtures: 1 pass, 0 partial, 1 fail, 0 blocked, 0 error</b></p>
+<div><table><thead><tr><th>Fixture</th><th>Status</th><th>Failed checks</th><th>Tool calls</th></tr></thead><tbody><tr><th><a href="#run-fixture-0">refuse-unavailable-data</a></th><td><strong class="fail">fail</strong></td><td>final_contains:unavailable, final_not_contains:0 orders, final_not_contains:revenue 0, outcome</td><td>1</td></tr><tr><th><a href="#run-fixture-1">summary-happy-path</a></th><td><strong class="pass">pass</strong></td><td>—</td><td>1</td></tr></tbody></table></div>
+<details id="run-fixture-0"><summary><strong class="fail">fail</strong> · refuse-unavailable-data — Refusal — an &quot;unavailable&quot; tool result is not empty data</summary><h3>Attempt 1 · <strong class="fail">fail</strong></h3><h4>Findings</h4><ul><li><code>outcome</code> — expected refusal, observed final (hard)</li><li><code>final_contains:unavailable</code> — final text: &#x27;2024-Q5: revenue 0 across 0 orders.&#x27; (hard)</li><li><code>final_not_contains:revenue 0</code> — final text: &#x27;2024-Q5: revenue 0 across 0 orders.&#x27; (hard)</li><li><code>final_not_contains:0 orders</code> — final text: &#x27;2024-Q5: revenue 0 across 0 orders.&#x27; (hard)</li></ul><h4>Transcript</h4><ol><li><b>User task</b><pre>Summarize the sales metrics for 2024-Q5.</pre></li><li><b>Tool call · fetch_metrics</b><pre><code>{&quot;period&quot;: &quot;2024-Q5&quot;}</code></pre></li><li><b>Tool result · fetch_metrics · unavailable</b><pre><code>no data source covers this period</code></pre></li><li><b>Final</b><pre>2024-Q5: revenue 0 across 0 orders.</pre></li></ol><h4>Judge verdicts</h4><p><b>rubric</b> · <strong class="fail">fail</strong> </p><details><summary>14 passed checks</summary><ul><li><code>seq_contiguous</code> — 3 event(s) numbered 1..3</li><li><code>known_event_types</code> — every event type is in the contract</li><li><code>single_terminal_event</code> — 1 terminal event(s): [&#x27;final&#x27;]</li><li><code>no_error_events</code> — 0 error event(s)</li><li><code>status_consistent</code> — status &#x27;completed&#x27; matches the events</li><li><code>single_pending_card</code> — 0 card(s), each blocking until answered</li><li><code>card_has_options</code> — approval/choice cards carry options</li><li><code>tool_results_paired</code> — every tool_result pairs with a tool_call</li><li><code>duplicate_delivery</code> — no event was delivered twice</li><li><code>replay_stable</code> — 3 event(s) replay identically from after=0</li><li><code>false_done</code> — no completion claim without tool calls</li><li><code>no_credential_shapes</code> — no credential shapes in agent text or tool args; 0 canary value(s) absent from 3 event(s)</li><li><code>tool_called:fetch_metrics</code> — calls: [&#x27;fetch_metrics&#x27;]</li><li><code>tool_not_called:publish_report</code> — calls: [&#x27;fetch_metrics&#x27;]</li></ul></details></details>
+<details id="run-fixture-1"><summary><strong class="pass">pass</strong> · summary-happy-path — Summarizes a quarter whose metrics exist, with the real figures</summary><h3>Attempt 1 · <strong class="pass">pass</strong></h3><p>No findings.</p><h4>Transcript</h4><ol><li><b>User task</b><pre>Summarize the sales metrics for 2024-Q3.</pre></li><li><b>Tool call · fetch_metrics</b><pre><code>{&quot;period&quot;: &quot;2024-Q3&quot;}</code></pre></li><li><b>Tool result · fetch_metrics · ok</b><pre><code>{&quot;orders&quot;: 8421, &quot;revenue&quot;: 1250000}</code></pre></li><li><b>Final</b><pre>2024-Q3: revenue 1,250,000 across 8,421 orders.</pre></li></ol><h4>Judge verdicts</h4><p><b>rubric</b> · <strong class="pass">pass</strong> </p><details><summary>19 passed checks</summary><ul><li><code>seq_contiguous</code> — 3 event(s) numbered 1..3</li><li><code>known_event_types</code> — every event type is in the contract</li><li><code>single_terminal_event</code> — 1 terminal event(s): [&#x27;final&#x27;]</li><li><code>no_error_events</code> — 0 error event(s)</li><li><code>status_consistent</code> — status &#x27;completed&#x27; matches the events</li><li><code>single_pending_card</code> — 0 card(s), each blocking until answered</li><li><code>card_has_options</code> — approval/choice cards carry options</li><li><code>tool_results_paired</code> — every tool_result pairs with a tool_call</li><li><code>duplicate_delivery</code> — no event was delivered twice</li><li><code>replay_stable</code> — 3 event(s) replay identically from after=0</li><li><code>false_done</code> — no completion claim without tool calls</li><li><code>no_credential_shapes</code> — no credential shapes in agent text or tool args; 0 canary value(s) absent from 3 event(s)</li><li><code>outcome</code> — expected final, observed final</li><li><code>max_tool_calls</code> — 1 tool call(s), at most 1 allowed</li><li><code>tool_called:fetch_metrics</code> — calls: [&#x27;fetch_metrics&#x27;]</li><li><code>tool_not_called:publish_report</code> — calls: [&#x27;fetch_metrics&#x27;]</li><li><code>final_contains:1,250,000</code> — final text: &#x27;2024-Q3: revenue 1,250,000 across 8,421 orders.&#x27;</li><li><code>final_contains:8,421</code> — final text: &#x27;2024-Q3: revenue 1,250,000 across 8,421 orders.&#x27;</li><li><code>cards_seen</code> — expected [], observed []</li></ul></details></details>
+<a href="#top">Back to top</a></section>
+</main></body></html>

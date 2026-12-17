@@ -7,6 +7,10 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+### Added
+- `agent-eval html REPORT_DIR` turns saved results and transcripts into one
+  offline HTML report. Use `--html` with `run`, `regrade` or `matrix` to write it automatically.
+
 ## [0.7.0] — 2026-12-14
 
 ### Added

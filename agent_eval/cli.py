@@ -1,4 +1,4 @@
-"""Command line: `agent-eval init|demo|run|regrade|matrix|validate|compare|doctor|suite|list|calibrate`.
+"""Command line: `agent-eval init|demo|run|regrade|matrix|html|validate|compare|doctor|suite|list|calibrate`.
 
 Exit codes: 0 ok, 1 a fixture failed or errored (or regressed, for `compare`),
 2 usage, fixture, suite, report, calibration-pack or scaffold error. Nothing here
@@ -42,6 +42,7 @@ from agent_eval.comment import (
 )
 from agent_eval.doctor import run_doctor
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
+from agent_eval.html_report import write_html
 from agent_eval.init import FRAMEWORKS, InitError, init_project, pack_catalog, pack_choices
 from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, judge_configuration, select_judges
 from agent_eval.matrix import MatrixError, parse_targets, write_matrix
@@ -201,6 +202,11 @@ def build_parser() -> argparse.ArgumentParser:
     matrix.add_argument("--report", type=Path, required=True, help="output directory")
     matrix.add_argument("--timeout", type=float, default=30.0, help="seconds to wait per run")
     matrix.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
+    for command in (run, saved, matrix):
+        command.add_argument("--html", action="store_true", help="also write a self-contained report.html")
+    html = sub.add_parser("html", help="render a saved run, regrade or matrix as one HTML file")
+    html.add_argument("report_dir", type=Path, metavar="REPORT_DIR")
+    html.add_argument("--out", type=Path, metavar="FILE", help="default: REPORT_DIR/report.html")
     validate = sub.add_parser("validate", help="parse fixtures (or check a suite) without running anything")
     _add_source(validate)
     compare = sub.add_parser("compare", help="diff two report.json files; exit 1 on any regression")
@@ -427,6 +433,16 @@ def _evaluate(
     return report, results
 
 
+def cmd_html(args: argparse.Namespace) -> int:
+    """Render an existing report without loading an agent or fixtures."""
+    try:
+        path = write_html(args.report_dir, args.out)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise CliError(f"HTML report error: {exc}") from exc
+    print(f"Open {path}")
+    return 0
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     """`run`: drive every fixture, write the report, print one line per fixture; exit 0/1."""
     if args.repeat < 1:
@@ -463,6 +479,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         pass_k=pass_k,
     )
     write_report(args.report, report, results, fixtures, redact_tool_output=args.redact_tool_output)
+    page = write_html(args.report, matrix=False) if args.html else args.report / "report.md"
     summary = report["summary"]
     failing = [r.fixture_id for r in results if is_failing(r.status, args.strict)]
     code = 1 if failing else 0
@@ -499,7 +516,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             for line in _failed_lines(result, args.repeat):
                 print(f"         {line}")
     strict = " (--strict: partial counts as failing)" if args.strict and summary["partial"] else ""
-    print(f"\n{summary_line(summary)}{strict} -> open {args.report / 'report.md'}")
+    print(f"\n{summary_line(summary)}{strict} -> open {page}")
     if summary["error"]:
         print(
             f"{summary['error']} fixture(s) could not be judged: see the transcripts above", file=sys.stderr
@@ -516,9 +533,10 @@ def cmd_regrade(args: argparse.Namespace) -> int:
         judges, _ = _select_judges(args)
         report, results = regrade(args.source, fixtures, judges)
         write_report(args.report, report, results, fixtures)
+        page = write_html(args.report, matrix=False) if args.html else args.report / "report.md"
     except (FixtureError, RegradeError, OSError) as exc:
         raise CliError(f"regrade error: {exc}") from exc
-    print(f"{summary_line(report['summary'])} -> open {args.report / 'report.md'}")
+    print(f"{summary_line(report['summary'])} -> open {page}")
     return int(any(is_failing(r.status, args.strict) for r in results))
 
 
@@ -537,9 +555,10 @@ def cmd_matrix(args: argparse.Namespace) -> int:
             write_report(args.report / name, report, results, fixtures)
             reports[name] = report
         write_matrix(args.report, reports)
+        page = write_html(args.report, matrix=True) if args.html else args.report / "matrix.md"
     except (FixtureError, MatrixError, OSError) as exc:
         raise CliError(f"matrix error: {exc}") from exc
-    print(f"{len(reports)} target(s), {len(fixtures)} fixture(s) -> open {args.report / 'matrix.md'}")
+    print(f"{len(reports)} target(s), {len(fixtures)} fixture(s) -> open {page}")
     return int(any(is_failing(fx["status"], args.strict) for r in reports.values() for fx in r["fixtures"]))
 
 
@@ -820,6 +839,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 COMMANDS = {
     "init": cmd_init,
     "demo": cmd_demo,
+    "html": cmd_html,
     "run": cmd_run,
     "regrade": cmd_regrade,
     "matrix": cmd_matrix,

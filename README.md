@@ -114,6 +114,9 @@ subdirectories for the reports and transcripts. Omit `--report` to write to
 `./agent-eval-demo`. The demo uses `--judge none` and exits 0 when it catches
 the planted regression.
 
+Run `agent-eval html out/demo/buggy` to put the results and transcripts in one
+[offline HTML report](docs/html-report.md).
+
 To try the same agent over HTTP, start the server in one terminal:
 
 ```bash
