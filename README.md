@@ -25,9 +25,18 @@ a failure on top but never a pass. The output is a deterministic JSON +
 Markdown report you can diff between commits and gate on a committed baseline,
 so the evals live in CI next to the code, with no API key.
 
-The code is a reference design by Renzo Banegas: about 8,300 lines of typed
+The code is a reference design by Renzo Banegas: about 8,400 lines of typed
 Python in `agent_eval/`. Runtime dependencies are
 `pyyaml` and `requests`.
+
+## Let your coding agent do it
+
+Open your agent's repo in Claude Code, Codex or Cursor. Paste this line.
+
+> Evaluate the agent in this repo with agent-eval-skeleton. Install it if needed, then run agent-eval agent-guide and follow it.
+
+The [coding agent workflow](docs/agent-driven.md) covers detection, domain
+fixtures, a local HTML report and fixes backed by transcript evidence.
 
 ## Evaluate your agent without changing it
 
@@ -666,6 +675,10 @@ what to do below 0.6 are in [docs/calibration.md](docs/calibration.md).
 ## CLI
 
 ```
+agent-eval agent-guide
+agent-eval detect    [PATH] [--json]
+agent-eval fixtures draft --from detect.json --out DIR
+agent-eval next      [REPORT_DIR] [--json]
 agent-eval init      [DIR] --framework custom|http|pydantic-ai|langgraph|openai-agents|claude-code|codex
                      [--name NAME] [--pack DOMAIN|DIR] [--force]
 agent-eval run       --agent-url URL | --agent MODULE:ATTR | --cmd COMMAND
@@ -674,11 +687,13 @@ agent-eval run       --agent-url URL | --agent MODULE:ATTR | --cmd COMMAND
                      [--repeat N] [--pass-k K[,K...]] [--jobs N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output] [--summary-md FILE [--link URL]]
                      [--judge auto|none|api|claude-code|codex|claude-agent-sdk | --judge-cmd "CMD ARGS"]
+agent-eval traces import --format otel|jsonl --in FILE --out DIR
+agent-eval traces grade --from DIR --fixtures DIR --report DIR [--judge none] [--strict] [--json]
 agent-eval regrade   --from REPORT_DIR --fixtures DIR --report DIR [--judge ...] [--strict]
 agent-eval matrix    --target NAME=URL [--target NAME=URL ...] --fixtures DIR --report DIR [--timeout S] [--strict]
 agent-eval demo      [--report DIR]
 agent-eval doctor    --agent-url URL | --agent MODULE:ATTR | --cmd COMMAND
-                     [--header "Name: value"]... [--cmd-shell] [--cwd DIR] [--final stdout|last-message]
+                     [--header "Name: value"]... [--cmd-shell] [--cwd DIR] [--final stdout|last-message] [--json]
 agent-eval mcp-user  [--session FILE]
 agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change] [--markdown [--out FILE] [--link URL]]

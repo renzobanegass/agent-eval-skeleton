@@ -49,6 +49,7 @@ class DoctorReport:
 
     lines: list[str]
     ok: bool
+    probes: list[dict[str, str]] = field(default_factory=list)
 
     def __str__(self) -> str:
         """The lines joined, ready to print."""
@@ -66,21 +67,21 @@ class _Doctor:
     timeout: float
     poll_interval: float
     settle: float
-    lines: list[str] = field(default_factory=list)
+    probes: list[dict[str, str]] = field(default_factory=list)
     failed: bool = False
     events: list[dict[str, Any]] = field(default_factory=list)
 
     # -- reporting -------------------------------------------------------------------
 
     def ok(self, name: str, detail: str) -> None:
-        self.lines.append(f"ok    {name} — {detail}")
+        self.probes.append(dict(status="ok", name=name, detail=detail))
 
     def fail(self, name: str, detail: str) -> None:
         self.failed = True
-        self.lines.append(f"fail  {name} — {detail}")
+        self.probes.append(dict(status="fail", name=name, detail=detail))
 
     def skip(self, name: str, detail: str) -> None:
-        self.lines.append(f"skip  {name} — {detail}")
+        self.probes.append(dict(status="skip", name=name, detail=detail))
 
     def guarded(self, name: str, probe: Callable[[], None]) -> None:
         try:
@@ -149,7 +150,8 @@ class _Doctor:
             self.guarded("idempotent_start", self.probe_idempotent_start)
         except _Stop:
             pass
-        return DoctorReport(list(self.lines), not self.failed)
+        lines = [f"{p['status']:<6}{p['name']} — {p['detail']}" for p in self.probes]
+        return DoctorReport(lines, not self.failed, self.probes)
 
     def probe_health(self) -> None:
         probe = getattr(self.agent, "health", None)

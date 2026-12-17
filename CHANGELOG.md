@@ -12,6 +12,9 @@ minor bump may change the contract, and the changelog says exactly where.
   OTLP/HTTP JSON and grades stdout or the last reply. `doctor --cmd` checks
   the wiring. `mcp-user` answers scripted approvals and questions over stdio.
 - Trace HTML reports show the policy, a short trace ID and the source file digest.
+- [Coding agent workflow](docs/agent-driven.md) with a packaged guide and skill.
+  Use `detect` to inspect a project, `fixtures draft` to start cases and
+  `next` to diagnose failures. `doctor` and `traces grade` now support `--json`.
 - `agent-eval html REPORT_DIR` turns saved results and transcripts into one
   offline HTML report. Use `--html` with `run`, `regrade` or `matrix` to write it automatically.
 - [`agent-eval traces import` and `traces grade`](docs/traces.md) turn

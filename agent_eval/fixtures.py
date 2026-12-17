@@ -43,6 +43,7 @@ SOFTENABLE_CHECKS = (
     "sequence",
 )
 FIXTURE_KEYS = {
+    "draft",
     "match",
     "id",
     "title",
@@ -180,6 +181,7 @@ class Fixture:
     sha256: str = ""  # over the canonical loaded content
     verify: Verification | None = None
     match: dict[str, Any] | None = None
+    draft: bool = False
 
     @property
     def execution_sha256(self) -> str:
@@ -473,6 +475,9 @@ def load_fixture(path: Path) -> Fixture:
         or not 0.0 <= min_pass_rate <= 1.0
     ):
         raise FixtureError(f"{path}: min_pass_rate must be a number between 0.0 and 1.0")
+    draft = raw.get("draft", False)
+    if not isinstance(draft, bool):
+        raise FixtureError(f"{path}: draft must be a boolean")
     version = raw.get("version", 1)
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise FixtureError(f"{path}: version must be a positive integer")
@@ -493,6 +498,7 @@ def load_fixture(path: Path) -> Fixture:
         transport_faults=transport_faults,
         min_pass_rate=float(min_pass_rate),
         version=version,
+        draft=draft,
         behaviour=behaviour.strip() if behaviour else None,
         requires_capabilities=_str_tuple(raw.get("requires_capabilities"), f"{path}: requires_capabilities"),
         canaries=_str_tuple(raw.get("canaries"), f"{path}: canaries"),

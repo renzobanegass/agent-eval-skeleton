@@ -68,6 +68,8 @@ def test_sdist_and_wheel_carry_fixtures_tests_and_type_marker(tmp_path: Path) ->
     }
     assert demo_files <= names
     with zipfile.ZipFile(wheel) as whl:
+        for guide in ("AGENTS.md", "skills/agent-eval/SKILL.md"):
+            assert whl.read(f"agent_eval/{guide}") == (ROOT / guide).read_bytes()
         assert demo_files <= set(whl.namelist())
         assert "agent_eval/py.typed" in whl.namelist()
         assert templates <= set(whl.namelist()), "the wheel must carry the `init` templates"

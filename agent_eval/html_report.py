@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from html import escape
 from pathlib import Path
 from typing import Any
 
+from agent_eval.artifacts import _child, _read, saved_transcript
 from agent_eval.report import STATUS_ORDER, format_identity, format_pass_k, format_tool_calls, summary_line
 from agent_eval.transcript import as_text
 
@@ -59,29 +59,10 @@ def _table(headers: list[str], rows: list[str]) -> str:
     return f"<div><table><thead><tr>{headings}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
 
 
-def _child(directory: Path, name: str) -> Path:
-    """Keep saved artifact references to a single, non-symlink path component."""
-    path = directory / name
-    if not name or name == ".." or Path(name).name != name or path.is_symlink():
-        raise ValueError(f"unsafe report path: {name}")
-    return path
-
-
-def _read(path: Path) -> Record:
-    data = json.loads(path.read_bytes())
-    if not isinstance(data, dict):
-        raise ValueError(f"expected a JSON object in {path}")
-    return data
-
-
 def _timeline(directory: Path, reference: str) -> str:
-    folder, _, name = reference.partition("/")
-    if folder != "transcripts" or not name.endswith(".json"):
-        raise ValueError("invalid transcript path")
-    path = _child(_child(directory, folder), name)
-    if not path.exists():
+    transcript = saved_transcript(directory, reference)
+    if transcript is None:
         return "<p>No saved transcript.</p>"
-    transcript = _read(path)
     items = [f"<li><b>User task</b><pre>{_text(transcript['task'])}</pre></li>"]
     answers = iter(transcript.get("answers", []))
     answer = next(answers, None)
