@@ -8,3 +8,4 @@ graft agent_eval/templates
 exclude docs/demo.gif docs/demo.tape
 include action.yml CHANGELOG.md CONTRIBUTING.md SECURITY.md
 global-exclude __pycache__ *.py[cod]
+include AGENTS.md skills/agent-eval/SKILL.md scripts/dogfood_coding_agent.sh

@@ -89,6 +89,7 @@ with another extension (`.YAML`, `.json`) is skipped with a warning on stderr
 # ---- identity --------------------------------------------------------------
 id: resume-two-cards            # required. ^[a-z0-9][a-z0-9-]*$ ; unique in the directory;
                                 # also the transcript file name (transcripts/<id>.json)
+draft: false                    # true warns on run. Remove after review, then freeze.
 version: 1                      # default 1. Bump when you change the fixture's meaning;
                                 # suite manifests pin (version, sha256) and refuse a changed
                                 # file whose version did not move (see §3)

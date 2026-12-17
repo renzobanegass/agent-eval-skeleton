@@ -1,7 +1,7 @@
 """Command line for agent-eval.
 
-Commands: init, demo, run, regrade, traces, matrix, html, validate, compare, doctor,
-suite, list, calibrate.
+Commands: detect, fixtures draft, next, agent-guide, init, demo, run, regrade, traces, matrix, html,
+validate, compare, doctor, suite, list, calibrate.
 
 Exit codes: 0 ok, 1 a fixture failed or errored (or regressed, for `compare`),
 2 usage, fixture, suite, report, calibration-pack or scaffold error. Nothing here
@@ -19,6 +19,7 @@ import traceback
 from collections.abc import Iterable, Sequence
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
+from importlib import resources
 from pathlib import Path
 from typing import Any, cast
 
@@ -43,14 +44,18 @@ from agent_eval.comment import (
     pass_k_lines,
     regressed_fixtures,
 )
+from agent_eval.detect import detect
 from agent_eval.doctor import run_doctor
+from agent_eval.drafts import draft
 from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
 from agent_eval.html_report import write_html
 from agent_eval.init import FRAMEWORKS, InitError, init_project, pack_catalog, pack_choices
 from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, judge_configuration, select_judges
 from agent_eval.matrix import MatrixError, parse_targets, write_matrix
+from agent_eval.next_steps import actions
 from agent_eval.pack_catalog import render_pack_catalog
 from agent_eval.protocol import Agent
+from agent_eval.redact import redact
 from agent_eval.regrade import RegradeError, regrade
 from agent_eval.report import FixtureResult, build_report, is_failing, summary_line, write_report
 from agent_eval.runner import RunOptions, run_suite
@@ -132,6 +137,17 @@ def build_parser() -> argparse.ArgumentParser:
     """The `agent-eval` argument parser with every subcommand."""
     parser = argparse.ArgumentParser(prog="agent-eval", description="Black-box evals for LLM agents.")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("agent-guide", help="print the coding agent workflow")
+    scan = sub.add_parser("detect", help="inspect a project without running its code")
+    scan.add_argument("path", nargs="?", type=Path, default=Path("."))
+    scan.add_argument("--json", action="store_true", help="print compact JSON")
+    fixtures = sub.add_parser("fixtures", help="create starter fixtures")
+    starter = fixtures.add_subparsers(dest="action", required=True).add_parser("draft")
+    starter.add_argument("--from", dest="source", type=Path, required=True)
+    starter.add_argument("--out", type=Path, required=True)
+    steps = sub.add_parser("next", help="prioritize failed checks with transcript evidence")
+    steps.add_argument("report", nargs="?", type=Path, default=Path("out"))
+    steps.add_argument("--json", action="store_true")
     init = sub.add_parser(
         "init", help="scaffold an adapter, a first fixture, a frozen suite, a workflow and the next commands"
     )
@@ -206,6 +222,7 @@ def build_parser() -> argparse.ArgumentParser:
     grade.add_argument("--fixtures", type=Path, required=True)
     grade.add_argument("--report", type=Path, required=True)
     grade.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
+    grade.add_argument("--json", action="store_true")
     _add_judges(grade, default="none")
     saved = sub.add_parser("regrade", help="grade saved transcripts with current fixtures and judges")
     saved.add_argument("--from", dest="source", type=Path, required=True, help="source report directory")
@@ -258,6 +275,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="print {regressed, regressions, identity_conflicts, summary, exit_code} as one JSON object",
     )
     doctor = sub.add_parser("doctor", help="probe an agent's conformance to the contract")
+    doctor.add_argument("--json", action="store_true")
     _add_target(doctor)
     doctor.add_argument(
         "--timeout",
@@ -477,6 +495,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.link and not args.summary_md:
         raise CliError("--link needs --summary-md")
     fixtures, suite = load_cases(args)
+    if drafts := sorted(f.id for f in fixtures if f.draft):
+        print("warning: draft fixtures need review: " + ", ".join(drafts), file=sys.stderr)
     agent = build_agent(args)
     judges, choice = _select_judges(args)
     off_line = model_judge_off_line(judges, choice, fixtures)
@@ -556,8 +576,24 @@ def cmd_traces(args: argparse.Namespace) -> int:
         write_report(args.report, report, results, cases)
     except (ValueError, OSError, KeyError, TypeError) as exc:
         raise CliError(f"traces error: {exc}") from exc
-    print(f"{summary_line(report['summary'])}, {len(report['unmatched'])} unmatched traces -> {args.report}")
-    return int(any(is_failing(r.status, args.strict) for r in results))
+    code = int(any(is_failing(r.status, args.strict) for r in results))
+    unmatched = len(report["unmatched"])
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "summary": report["summary"],
+                    "unmatched": unmatched,
+                    "fixtures": {r.fixture_id: r.status for r in results},
+                    "report": str(args.report / "report.md"),
+                    "exit_code": code,
+                },
+                sort_keys=True,
+            )
+        )
+    else:
+        print(f"{summary_line(report['summary'])}, {unmatched} unmatched traces -> {args.report}")
+    return code
 
 
 def cmd_regrade(args: argparse.Namespace) -> int:
@@ -690,9 +726,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     """`doctor`: probe the agent's conformance and print one `ok|fail|skip` line per probe; exit 0/1."""
     agent = build_agent(args)
     report = run_doctor(agent, timeout=args.timeout)
-    for line in report.lines:
-        print(line)
-    return 0 if report.ok else 1
+    code = int(not report.ok)
+    if args.json:
+        payload = dict(ok=report.ok, probes=report.probes, exit_code=code)
+        print(json.dumps(redact(payload), sort_keys=True))
+    else:
+        print(report)
+    return code
 
 
 def _load_report(path: Path) -> dict[str, Any]:
@@ -872,7 +912,46 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_guide(args: argparse.Namespace) -> int:
+    """Print the packaged guide verbatim."""
+    print(resources.files("agent_eval").joinpath("AGENTS.md").read_text(encoding="utf-8"), end="")
+    return 0
+
+
+def cmd_detect(args: argparse.Namespace) -> int:
+    """Inspect source without importing it."""
+    print(json.dumps(detect(args.path), sort_keys=True, indent=None if args.json else 2))
+    return 0
+
+
+def cmd_draft(args: argparse.Namespace) -> int:
+    """Generate editable cases."""
+    for path in draft(args.source, args.out):
+        print(f"created   {path}")
+    return 0
+
+
+def cmd_next(args: argparse.Namespace) -> int:
+    """Explain failures without running the agent."""
+    items = actions(args.report, _load_report(args.report / "report.json"))
+    if args.json:
+        print(json.dumps(items, sort_keys=True))
+    elif not items:
+        print("No outstanding checks.")
+    else:
+        for item in items:
+            print(f"{item['fixture']} (attempt {item['attempt']}) {item['check']} — {item['detail']}")
+            print(f"  {item['excerpt']}\n  {item['cause']}")
+            if item["locations"]:
+                print("  See " + ", ".join(item["locations"]))
+    return 0
+
+
 COMMANDS = {
+    "agent-guide": cmd_guide,
+    "detect": cmd_detect,
+    "fixtures": cmd_draft,
+    "next": cmd_next,
     "init": cmd_init,
     "demo": cmd_demo,
     "html": cmd_html,
