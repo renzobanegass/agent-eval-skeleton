@@ -25,12 +25,26 @@ a failure on top but never a pass. The output is a deterministic JSON +
 Markdown report you can diff between commits and gate on a committed baseline,
 so the evals live in CI next to the code, with no API key.
 
-The code is a reference design by Renzo Banegas: about 6,500 lines of typed
-Python in `agent_eval/` (a third of it the adapter kit and the `doctor` probe),
-small enough to read in an afternoon and copy from. Runtime dependencies are
+The code is a reference design by Renzo Banegas: about 8,300 lines of typed
+Python in `agent_eval/`. Runtime dependencies are
 `pyyaml` and `requests`.
 
-## Already have traces?
+## Evaluate your agent without changing it
+
+Grade [existing traces](docs/traces.md), run a command with OTLP/HTTP JSON
+export enabled, or add the scripted MCP user for approvals and questions.
+Try the [plain Python example](examples/cmd_agent/README.md) from the repo root.
+
+```bash
+agent-eval doctor --cmd 'python examples/cmd_agent/agent.py {task}'
+agent-eval run --cmd 'python examples/cmd_agent/agent.py {task}' --fixtures examples/cmd_agent/fixtures --report out/cmd --judge none
+```
+
+Expect two passes. See [setup and limits](docs/zero-integration.md) for
+stdin, exporter settings and the MCP server entry. Use the HTTP contract
+when you need to test replay and retries.
+
+### Already have traces?
 
 Grade a Collector OTLP/JSON export or your own JSONL events without an adapter.
 Try the [three synthetic traces](examples/traces/README.md) from the repo root.
@@ -654,14 +668,18 @@ what to do below 0.6 are in [docs/calibration.md](docs/calibration.md).
 ```
 agent-eval init      [DIR] --framework custom|http|pydantic-ai|langgraph|openai-agents|claude-code|codex
                      [--name NAME] [--pack DOMAIN|DIR] [--force]
-agent-eval run       --agent-url URL | --agent MODULE:ATTR  [--fixtures DIR] [--report DIR] [--timeout S]
+agent-eval run       --agent-url URL | --agent MODULE:ATTR | --cmd COMMAND
+                     [--cmd-shell] [--cwd DIR] [--final stdout|last-message]
+                     [--fixtures DIR] [--report DIR] [--timeout S]
                      [--repeat N] [--pass-k K[,K...]] [--jobs N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output] [--summary-md FILE [--link URL]]
                      [--judge auto|none|api|claude-code|codex|claude-agent-sdk | --judge-cmd "CMD ARGS"]
 agent-eval regrade   --from REPORT_DIR --fixtures DIR --report DIR [--judge ...] [--strict]
 agent-eval matrix    --target NAME=URL [--target NAME=URL ...] --fixtures DIR --report DIR [--timeout S] [--strict]
 agent-eval demo      [--report DIR]
-agent-eval doctor    --agent-url URL | --agent MODULE:ATTR  [--header "Name: value"]...
+agent-eval doctor    --agent-url URL | --agent MODULE:ATTR | --cmd COMMAND
+                     [--header "Name: value"]... [--cmd-shell] [--cwd DIR] [--final stdout|last-message]
+agent-eval mcp-user  [--session FILE]
 agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change] [--markdown [--out FILE] [--link URL]]
                      [--gate-pass-k K [--max-pass-k-drop D] [--min-trials M]] [--strict] [--json]

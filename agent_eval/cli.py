@@ -1,6 +1,6 @@
 """Command line for agent-eval.
 
-Commands: init, demo, run, regrade, traces, matrix, html, validate, compare, doctor,
+Commands: init, demo, run, mcp-user, regrade, traces, matrix, html, validate, compare, doctor,
 suite, list, calibrate.
 
 Exit codes: 0 ok, 1 a fixture failed or errored (or regressed, for `compare`),
@@ -33,6 +33,7 @@ from agent_eval.calibrate import (
     write_pack,
 )
 from agent_eval.client import HttpAgent
+from agent_eval.command import Command
 from agent_eval.comment import (
     build_comment,
     by_id,
@@ -43,12 +44,13 @@ from agent_eval.comment import (
     pass_k_lines,
     regressed_fixtures,
 )
-from agent_eval.doctor import run_doctor
-from agent_eval.fixtures import Fixture, FixtureError, load_fixtures
+from agent_eval.doctor import PROBE_TASK, run_doctor
+from agent_eval.fixtures import CardBinding, Expectation, Fixture, FixtureError, load_fixtures
 from agent_eval.html_report import write_html
 from agent_eval.init import FRAMEWORKS, InitError, init_project, pack_catalog, pack_choices
 from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, judge_configuration, select_judges
 from agent_eval.matrix import MatrixError, parse_targets, write_matrix
+from agent_eval.mcp_user import serve
 from agent_eval.pack_catalog import render_pack_catalog
 from agent_eval.protocol import Agent
 from agent_eval.regrade import RegradeError, regrade
@@ -69,12 +71,16 @@ class CliError(Exception):
 
 def _add_target(parser: argparse.ArgumentParser) -> None:
     target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--cmd", help="command with {task} or task on stdin")
     target.add_argument("--agent-url", help="base URL of an agent speaking the HTTP contract")
     target.add_argument(
         "--agent",
         metavar="MODULE:ATTR",
         help="in-process agent: an object implementing Agent, or a zero-arg callable returning one",
     )
+    parser.add_argument("--cmd-shell", action="store_true", help="interpret --cmd with the shell")
+    parser.add_argument("--cwd", type=Path, help="working directory for --cmd")
+    parser.add_argument("--final", choices=("stdout", "last-message"), default="stdout")
     parser.add_argument(
         "--header",
         action="append",
@@ -257,7 +263,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print {regressed, regressions, identity_conflicts, summary, exit_code} as one JSON object",
     )
-    doctor = sub.add_parser("doctor", help="probe an agent's conformance to the contract")
+    mcp = sub.add_parser("mcp-user", help="serve scripted user tools on stdio")
+    mcp.add_argument(
+        "--session",
+        type=Path,
+        default=os.environ.get("AGENT_EVAL_MCP_CONFIG"),
+        help="attempt config (default: $AGENT_EVAL_MCP_CONFIG)",
+    )
+    doctor = sub.add_parser("doctor", help="probe the live contract or command telemetry")
     _add_target(doctor)
     doctor.add_argument(
         "--timeout",
@@ -418,8 +431,16 @@ def _select_judges(args: argparse.Namespace) -> tuple[list[Judge], str]:
     return judges, choice
 
 
+def _target(args: argparse.Namespace) -> Agent | Command:
+    if args.cmd is not None:
+        return Command(args.cmd, args.cmd_shell, args.cwd, args.final)
+    if args.cmd_shell or args.cwd or args.final != "stdout":
+        raise CliError("--cmd-shell, --cwd and --final require --cmd")
+    return build_agent(args)
+
+
 def _evaluate(
-    agent: Agent,
+    agent: Agent | Command,
     label: str,
     fixtures: list[Fixture],
     judges: list[Judge],
@@ -444,9 +465,12 @@ def _evaluate(
             "judges": [judge_configuration(j) for j in judges],
             "timeout": options.timeout,
             "jobs": jobs,
-            "isolation_mode": "shared_agent",
+            "isolation_mode": "process" if isinstance(agent, Command) else "shared_agent",
+            **({"final": agent.final, "shell": agent.shell} if isinstance(agent, Command) else {}),
         },
     )
+    if isinstance(agent, Command):
+        report["source"] = "command"
     return report, results
 
 
@@ -477,14 +501,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.link and not args.summary_md:
         raise CliError("--link needs --summary-md")
     fixtures, suite = load_cases(args)
-    agent = build_agent(args)
+    agent = _target(args)
     judges, choice = _select_judges(args)
     off_line = model_judge_off_line(judges, choice, fixtures)
     if off_line:
         print(off_line, file=sys.stderr if args.json else sys.stdout)
     report, results = _evaluate(
         agent,
-        args.agent_url or args.agent,
+        args.agent_url or args.agent or "command",
         fixtures,
         judges,
         RunOptions(
@@ -688,7 +712,27 @@ def cmd_suite(args: argparse.Namespace) -> int:
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     """`doctor`: probe the agent's conformance and print one `ok|fail|skip` line per probe; exit 0/1."""
-    agent = build_agent(args)
+    agent = _target(args)
+    if isinstance(agent, Command):
+        probe = Fixture(
+            "doctor",
+            "Doctor",
+            PROBE_TASK,
+            {},
+            (CardBinding("approval", "approve"),),
+            Expectation(),
+            None,
+            Path("."),
+        )
+        transcript = agent.record(probe, args.timeout)
+        data = transcript.command or {}
+        count = data.get("span_count", 0)
+        print(f"{'ok' if count else 'fail'}  OTLP spans: {count}")
+        print("GenAI attributes: " + (", ".join(data.get("gen_ai_attributes", [])) or "none"))
+        print("MCP simulator called: " + ("yes" if transcript.cards() else "no"))
+        for finding in transcript.findings:
+            print(f"fail  {finding.kind}: {finding.detail}")
+        return int(not count or bool(transcript.findings))
     report = run_doctor(agent, timeout=args.timeout)
     for line in report.lines:
         print(line)
@@ -872,7 +916,15 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp_user(args: argparse.Namespace) -> int:
+    """Start the stdio server for the current command attempt."""
+    if not args.session or not args.session.is_file():
+        raise CliError("mcp-user needs --session FILE or AGENT_EVAL_MCP_CONFIG")
+    return serve(args.session)
+
+
 COMMANDS = {
+    "mcp-user": cmd_mcp_user,
     "init": cmd_init,
     "demo": cmd_demo,
     "html": cmd_html,

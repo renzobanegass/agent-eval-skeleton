@@ -1,0 +1,9 @@
+id: reject
+title: Keep a rejected draft private
+task: Publish my draft.
+cards:
+  - {kind: approval, prompt_contains: Publish, respond: reject}
+expect:
+  cards_seen: [approval]
+  final_contains: [private]
+  tools_not_called: [publish]

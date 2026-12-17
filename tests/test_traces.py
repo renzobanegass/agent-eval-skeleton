@@ -305,3 +305,16 @@ def test_overlapping_policies_redact_all_canaries_but_score_separately(tmp_path)
     report = json.loads((tmp_path / "report/report.json").read_bytes())
     assert [fx["status"] for fx in report["fixtures"]] == ["pass", "fail"]
     assert all("sample-canary" not in p.read_text() for p in (tmp_path / "report").rglob("*") if p.is_file())
+
+
+def test_trace_html_shows_policy_and_escaped_short_id(tmp_path):
+    trace_id = 'abcd0123"><script>4567'
+    [record] = ingest(tmp_path, {"type":"final","text":"ok","trace_id":trace_id}, fmt="jsonl")
+    policy(tmp_path)
+    assert grade(tmp_path) == 0
+    directory = tmp_path / "report"
+    assert main(["html",str(directory)]) == 0
+    page = (directory / "report.html").read_text()
+    assert "Source: traces (file sha256 " in page and "Date not recorded" not in page
+    assert page.count('test · <span title="abcd0123&quot;&gt;&lt;script&gt;4567">abcd0123…4567') == 2
+    assert record["key"] not in page

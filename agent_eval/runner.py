@@ -37,11 +37,12 @@ import traceback
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextvars import copy_context
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Thread
 from typing import Any, TypeVar
 
+from agent_eval.command import Command
 from agent_eval.faults import FaultedRun, FaultSchedule
 from agent_eval.fixtures import Fixture
 from agent_eval.judge import Judge, Verdict
@@ -456,10 +457,14 @@ def record_run(agent: Agent, fixture: Fixture, options: RunOptions) -> Transcrip
 
 
 def run_attempt(
-    agent: Agent, fixture: Fixture, judges: list[Judge], options: RunOptions, attempt: int = 1
+    agent: Agent | Command, fixture: Fixture, judges: list[Judge], options: RunOptions, attempt: int = 1
 ) -> AttemptResult:
     """Record one run, check its external effect, and judge it; `error` attempts are not judged."""
-    transcript = record_run(agent, fixture, options)
+    transcript = (
+        agent.record(fixture, options.timeout)
+        if isinstance(agent, Command)
+        else record_run(agent, fixture, options)
+    )
     verification = (
         verify_effect(fixture.verify, transcript, options.verify_url, options.timeout)
         if fixture.verify
@@ -479,6 +484,19 @@ def grade_attempt(
 
     `verification` is the live effect check; a saved run has none, since the effect cannot be re-observed.
     """
+    if transcript.command is not None:
+        transcript.command["not_applicable"] = [
+            "replay_stable",
+            "retry_idempotent",
+            "retry_conflicting_rejected",
+            "idempotent_start",
+            "duplicate_delivery",
+            "status_consistent",
+            *fixture.faults,
+            *(fault.kind for fault in fixture.transport_faults),
+            *(f"state:{key}" for key in sorted(fixture.expect.state)),
+        ]
+        fixture = replace(fixture, faults=(), transport_faults=(), expect=replace(fixture.expect, state={}))
     error = next((f"{f.kind}: {f.detail}" for f in transcript.findings if f.kind in ERROR_FINDINGS), None)
     verdicts = [judge.judge(fixture, transcript) for judge in judges] if not error else []
     if verification is not None:
@@ -489,7 +507,7 @@ def grade_attempt(
 
 
 def run_fixture(
-    agent: Agent, fixture: Fixture, judges: list[Judge], options: RunOptions, repeat: int = 1
+    agent: Agent | Command, fixture: Fixture, judges: list[Judge], options: RunOptions, repeat: int = 1
 ) -> FixtureResult:
     """Run the fixture `repeat` times and aggregate the attempts."""
     attempts = [run_attempt(agent, fixture, judges, options, n) for n in range(1, repeat + 1)]
@@ -497,7 +515,7 @@ def run_fixture(
 
 
 def run_suite(
-    agent: Agent,
+    agent: Agent | Command,
     fixtures: list[Fixture],
     judges: list[Judge],
     options: RunOptions = RunOptions(),

@@ -42,6 +42,7 @@ class Transcript:
     terminal_flag: bool | None = None
     health: dict[str, Any] = field(default_factory=dict)
     exception: dict[str, Any] | None = None
+    command: dict[str, Any] | None = None
 
     def events_of(self, *types: str) -> list[dict[str, Any]]:
         """The events whose `type` is one of `types`, in order."""
@@ -74,7 +75,10 @@ class Transcript:
 
     def to_dict(self) -> dict[str, Any]:
         """The transcript as plain data (what `write_report` saves, after redaction)."""
-        return asdict(self)
+        data = asdict(self)
+        if self.command is None:
+            del data["command"]
+        return data
 
     def as_evidence(self, max_chars: int = 12_000, canaries: Iterable[str] = ()) -> str:
         """A bounded, redacted, plain-text rendering handed to an LLM judge as evidence.

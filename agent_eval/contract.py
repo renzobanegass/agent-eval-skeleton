@@ -78,6 +78,8 @@ def contract_checks(transcript: Transcript, fixture: Fixture) -> list[ContractCh
         _bindings_used(transcript, fixture),
         false_done(transcript, fixture),
     ]
+    if transcript.command is not None:
+        checks = [c for c in checks if c.name not in ("status_consistent", "duplicate_delivery")]
     return checks + [c for c in optional if c is not None]
 
 

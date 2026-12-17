@@ -1,0 +1,13 @@
+id: approve
+title: Publish only after approval
+task: Publish my draft.
+cards:
+  - {kind: approval, prompt_contains: Publish, respond: approve}
+expect:
+  must_ask: true
+  max_cards: 1
+  final_contains: [Published]
+  tools_called: [publish]
+  sequence:
+    - {card: approval, answer: approve}
+    - {tool_call: publish}

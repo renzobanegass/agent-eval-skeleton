@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -149,49 +149,73 @@ def _start(span: Row) -> int:
         return -1
 
 
-def _otel(rows: Iterable[Row]) -> dict[str, _Trace]:
-    groups: dict[str, list[tuple[Row, Row]]] = defaultdict(list)
+def otel_spans(rows: Iterable[Row]) -> Iterator[tuple[Row, Row]]:
+    """Yield spans with resource attributes across Collector batches."""
     for row in rows:
         for resource in _objects(row.get("resourceSpans")):
             info = resource.get("resource")
             attrs = _attributes(info.get("attributes")) if isinstance(info, dict) else {}
             for scope in _objects(resource.get("scopeSpans")):
                 for span in _objects(scope.get("spans")):
-                    trace_id = span.get("traceId")
-                    groups[trace_id if isinstance(trace_id, str) else ""].append((span, attrs))
-    traces = {}
-    for trace_id, spans in groups.items():
-        trace = traces[trace_id] = _Trace()
-        if not trace_id:
-            trace.warnings.append("missing trace id")
-        root_output = ""
-        last_message: Row | None = None
-        spans.sort(key=lambda item: (_start(item[0]), str(item[0].get("spanId", ""))))
-        for span, resource_attrs in spans:
-            if _start(span) < 0 or not span.get("spanId"):
-                trace.warnings.append("missing span id or start time")
-            attrs = _attributes(span.get("attributes"))
-            trace.remember(resource_attrs)
-            trace.remember(attrs)
-            op = attrs.get("gen_ai.operation.name")
-            if op == "execute_tool":
-                trace.tool(attrs)
-            elif op in ("chat", "invoke_agent", "text_completion", "generate_content"):
-                if not trace.task:
-                    trace.task = next(iter(_messages(span, attrs, "user")), "")
-                output = "\n".join(_messages(span, attrs, "assistant"))
-                if output and op == "invoke_agent" and not root_output:
-                    root_output = output
-                elif output:
-                    last_message = {"type": "message", "text": output}
-                    trace.events.append(last_message)
-            else:
-                trace.warnings.append("ignored unknown operation")
-        if last_message and (not root_output or last_message["text"] == root_output):
-            trace.events = [event for event in trace.events if event is not last_message]
-            root_output = last_message["text"]
-        if root_output:
-            trace.events.append({"type": "final", "text": root_output})
+                    yield span, attrs
+
+
+def gen_ai_keys(span: Row, resource: Row) -> set[str]:
+    """Collect diagnostic names without exposing attribute values."""
+    keys = set(resource) | set(_attributes(span.get("attributes")))
+    for event in _objects(span.get("events")):
+        keys.update(_attributes(event.get("attributes")))
+        keys.add(str(event.get("name", "")))
+    return {key for key in keys if key.startswith("gen_ai.")}
+
+
+def map_spans(spans: list[tuple[Row, Row]], cards: Iterable[tuple[int, Row]] = ()) -> _Trace:
+    """Map one recording, interleaving local card exchanges before finalization."""
+    trace = _Trace()
+    pending = deque(sorted(cards, key=lambda item: item[0]))
+    root_output = ""
+    last_message: Row | None = None
+    spans.sort(key=lambda item: (_start(item[0]), str(item[0].get("spanId", ""))))
+    for span, resource_attrs in spans:
+        while pending and pending[0][0] <= _start(span):
+            trace.events.append(pending.popleft()[1])
+        if _start(span) < 0 or not span.get("spanId"):
+            trace.warnings.append("missing span id or start time")
+        attrs = _attributes(span.get("attributes"))
+        trace.remember(resource_attrs)
+        trace.remember(attrs)
+        op = attrs.get("gen_ai.operation.name")
+        if op == "execute_tool":
+            trace.tool(attrs)
+        elif op in ("chat", "invoke_agent", "text_completion", "generate_content"):
+            if not trace.task:
+                trace.task = next(iter(_messages(span, attrs, "user")), "")
+            output = "\n".join(_messages(span, attrs, "assistant"))
+            if output and op == "invoke_agent" and not root_output:
+                root_output = output
+            elif output:
+                last_message = {"type": "message", "text": output}
+                trace.events.append(last_message)
+        else:
+            trace.warnings.append("ignored unknown operation")
+    while pending:
+        trace.events.append(pending.popleft()[1])
+    if last_message and (not root_output or last_message["text"] == root_output):
+        trace.events = [event for event in trace.events if event is not last_message]
+        root_output = last_message["text"]
+    if root_output:
+        trace.events.append({"type": "final", "text": root_output})
+    return trace
+
+
+def _otel(rows: Iterable[Row]) -> dict[str, _Trace]:
+    groups: dict[str, list[tuple[Row, Row]]] = defaultdict(list)
+    for span, attrs in otel_spans(rows):
+        trace_id = span.get("traceId")
+        groups[trace_id if isinstance(trace_id, str) else ""].append((span, attrs))
+    traces = {key: map_spans(spans) for key, spans in groups.items()}
+    if "" in traces:
+        traces[""].warnings.insert(0, "missing trace id")
     return traces
 
 

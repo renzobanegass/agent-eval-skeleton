@@ -149,9 +149,15 @@ def _section(directory: Path, anchor: str, target: str = "") -> str:
     report = _read(_child(directory, "report.json"))
     identity = format_identity(report.get("identity") or {})
     date = report.get("date") or "Date not recorded"
+    by_trace = report.get("source") == "traces"
+    provenance = (
+        f"Source: traces (file sha256 {_text(report['input_sha256'])})"
+        if by_trace
+        else f"{_text(identity)} · {_text(date)}"
+    )
     parts = [
         f'<section id="{anchor}"><h2>{_text(target or report["agent"])}</h2>',
-        f"<p>{_text(identity)} · {_text(date)}</p>",
+        f"<p>{provenance}</p>",
         f"<p><b>{escape(summary_line(report['summary']))}</b></p>",
     ]
     if source := report.get("regraded_from"):
@@ -164,6 +170,12 @@ def _section(directory: Path, anchor: str, target: str = "") -> str:
     headers = ["Fixture", "Status", "Failed checks", calls, *(f"pass^{escape(k)}" for k in keys)]
     rows, details = [], []
     for index, fx in enumerate(report["fixtures"]):
+        label = _text(fx["id"])
+        if by_trace:
+            run = fx["runs"][0]
+            trace_id = str(run["trace_id"])
+            short = trace_id[:8] + "…" + trace_id[-4:] if len(trace_id) > 12 else trace_id
+            label = f'{_text(run["policy_id"])} · <span title="{_text(trace_id)}">{_text(short)}</span>'
         link = f"{anchor}-fixture-{index}"
         failed = sorted(
             {
@@ -179,13 +191,13 @@ def _section(directory: Path, anchor: str, target: str = "") -> str:
             status += f" ({_text(fx['passes'])}/{_text(fx['attempts'])})"
         scores = "".join(f"<td>{fx['pass_k'][k]:.4f}</td>" for k in keys)
         rows.append(
-            f'<tr><th><a href="#{link}">{_text(fx["id"])}</a></th><td>{status}</td>'
+            f'<tr><th><a href="#{link}">{label}</a></th><td>{status}</td>'
             f"<td>{escape(', '.join(failed)) or '—'}</td>"
             f"<td>{escape(format_tool_calls(fx))}</td>{scores}</tr>"
         )
         attempts = "".join(_attempt(directory, run) for run in fx["runs"])
         details.append(
-            f'<details id="{link}"><summary>{status} · {_text(fx["id"])} — {_text(fx["title"])}</summary>'
+            f'<details id="{link}"><summary>{status} · {label} — {_text(fx["title"])}</summary>'
             f"{attempts}</details>"
         )
     return "\n".join([*parts, _table(headers, rows), *details, '<a href="#top">Back to top</a></section>'])

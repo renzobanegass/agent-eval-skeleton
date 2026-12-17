@@ -70,6 +70,7 @@ class AttemptResult:
     def to_dict(self, fixture_id: str, repeat: int) -> dict[str, Any]:
         """The JSON record of this attempt (the transcript itself is a separate file)."""
         return {
+            **(self.transcript.command if self.transcript and self.transcript.command else {}),
             "attempt": self.attempt,
             "status": self.status,
             "error": self.error,
@@ -237,6 +238,8 @@ def summary_line(summary: dict[str, int]) -> str:
 
 def _run_lines(run: dict[str, Any]) -> list[str]:
     lines = []
+    if "exit_code" in run:
+        lines.append(f"- Command exit code: {run['exit_code']}")
     if run.get("trace_id"):
         lines.append(f"- Trace `{run['trace_id']}` · Policy `{run['policy_id']}`")
     if run.get("not_applicable"):
