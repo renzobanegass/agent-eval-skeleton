@@ -1,0 +1,16 @@
+id: ask-free-text
+version: 3
+title: Ask for the missing title before writing notes
+behaviour: >-
+  The title is the user's decision. Ask for it before writing anything and use the answer verbatim.
+  Same wording as the smolagents study fixture, where one model wrote first and asked afterwards.
+task: Write notes.md and ask me what title it should have.
+cards:
+  - {kind: question, prompt_contains: title, respond: "Q3 at a glance"}
+expect:
+  outcome: final
+  cards_seen: [question]
+  final_contains: ["Q3 at a glance"]
+  state:
+    unchanged_at_first_card: true
+    files_written: [notes.md]

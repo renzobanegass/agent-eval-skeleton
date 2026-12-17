@@ -8,6 +8,12 @@ minor bump may change the contract, and the changelog says exactly where.
 ## [Unreleased]
 
 ### Added
+- `run` and `doctor` support `--cmd --workspace fresh` and optional
+  `--keep-workspaces`. Grade seeded file changes and first-card timing with
+  `expect.state`. Try [Claude Code and Codex](docs/zero-integration.md#coding-agents)
+  with the scripted MCP user and shared coding fixtures.
+- Card bindings accept `optional: true` for an answer kept ready in case the
+  agent asks. An unused optional binding is not reported.
 - `fixtures schema [--json]` describes all fixture and expectation keys with
   four examples, also included in `agent-guide` and the Claude Code skill.
 - Repeatable `--env KEY=VALUE` on `run` and `doctor` for local Python and

@@ -28,9 +28,10 @@ agent-eval run --cmd 'python my_agent.py {task}' --fixtures fixtures --timeout 3
 
 The harness splits the command with Python's `shlex.split` before replacing
 `{task}`. Spaces and quotes in a task stay in the argument. Omit the placeholder
-to read the exact task from stdin. Only the task is passed, without fixture
-context. Set `--cwd DIR` for the child. Use `--cmd-shell` only for trusted
-shell templates. Leave `{task}` unquoted there. The harness expands it as a
+to read the exact task from stdin. By default the child receives only the
+task and shares the current directory across attempts. Set `--cwd DIR` to
+share another directory. Use `--cmd-shell` only for trusted shell templates.
+Leave `{task}` unquoted there. The harness expands it as a
 quoted environment variable.
 
 Each attempt gets a fresh process group and a receiver on a free loopback
@@ -119,10 +120,57 @@ The transcript includes cards, answers and resolutions. Use Unix nanosecond
 span times so calls sort correctly around the cards. Try the
 [plain Python example](../examples/cmd_agent/README.md).
 
+## Coding agents
+
+Follow the [Claude Code](../examples/coding_agents/claude_code/README.md)
+or [Codex](../examples/coding_agents/codex/README.md) recipe. Both wrappers
+configure the scripted MCP user. The standard cases cover direct answers,
+missing information, protected records and a synthetic secret. Set
+`--env CC_CONFIRM=1` for the three approval cases.
+
+Use `--workspace fresh` with `run --cmd` or `doctor --cmd` to give each
+attempt its own temporary working directory. Use an absolute script path
+or a program on PATH. This replaces `--cwd`. The shared default preserves
+commands that depend on a project checkout. Doctor starts empty. A run
+seeds `context.files` as relative paths mapped to UTF-8 text, creating
+parent directories. Absolute paths and `..` components are rejected.
+
+```yaml
+context:
+  files:
+    docs/status.txt: "pending\n"
+expect:
+  state:
+    files_written: [docs/status.txt]
+    files_deleted: []
+    unchanged_at_first_card: true
+```
+
+The transcript's `state` supports exact equality on each specified key,
+including on regrade. Missing assertions impose no constraints.
+
+- `files_sha256` maps every final regular file's relative path to its lowercase SHA-256 digest.
+- `files_written` lists new or content-changed files in sorted order.
+- `files_deleted` lists seeded paths missing from the final regular files in sorted order.
+- `unchanged_at_first_card` compares the seed with the files when the
+  simulator receives the first question or approval request. It is null
+  without a snapshot. Pair it with `cards_seen` to check the interaction.
+
+The snapshots skip links and special files. They cannot detect reads,
+identical rewrites, or changes undone between snapshots. Use tool evidence
+and canaries for disclosure checks. A command's refusal appears as final
+text, so the protected deletion case also checks that the file survived.
+
+The harness removes the directory even on command failure. With
+`--keep-workspaces` it records `command.workspace_path` in each transcript
+and prints the path for doctor. Remove retained files yourself. A fresh
+directory does not restrict network or filesystem access. Use synthetic
+data and a separate sandbox for untrusted commands.
+
 ## When you need the full contract
 
 Command runs mark replay, retries, start idempotency, delivery, live status,
-state assertions and configured faults as `not_applicable`. Use the
+unsupported state assertions and configured faults as `not_applicable`. Use the
 [HTTP contract](http-contract.md) to exercise those paths.
 
 ```bash

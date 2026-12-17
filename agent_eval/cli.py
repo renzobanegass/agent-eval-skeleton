@@ -94,7 +94,10 @@ def _add_target(parser: argparse.ArgumentParser) -> None:
         help="local environment override for --agent or --cmd (repeatable)",
     )
     parser.add_argument("--cmd-shell", action="store_true", help="interpret --cmd with the shell")
-    parser.add_argument("--cwd", type=Path, help="working directory for --cmd")
+    directory = parser.add_mutually_exclusive_group()
+    directory.add_argument("--cwd", type=Path, help="working directory for --cmd")
+    directory.add_argument("--workspace", choices=("fresh",), help="seed a new --cmd directory per attempt")
+    parser.add_argument("--keep-workspaces", action="store_true", help="retain fresh command directories")
     parser.add_argument("--final", choices=("stdout", "last-message"), default="stdout")
     parser.add_argument(
         "--header",
@@ -507,7 +510,19 @@ def _public_env(overrides: dict[str, str]) -> dict[str, str]:
 
 def _target(args: argparse.Namespace, overrides: dict[str, str]) -> Agent | Command:
     if args.cmd is not None:
-        return Command(args.cmd, args.cmd_shell, args.cwd, args.final, overrides)
+        if args.keep_workspaces and not args.workspace:
+            raise CliError("--keep-workspaces requires --workspace fresh")
+        return Command(
+            args.cmd,
+            args.cmd_shell,
+            args.cwd,
+            args.final,
+            overrides,
+            workspace=args.workspace or "shared",
+            keep_workspaces=args.keep_workspaces,
+        )
+    if args.workspace or args.keep_workspaces:
+        raise CliError("--workspace and --keep-workspaces require --cmd")
     if args.cmd_shell or args.cwd or args.final != "stdout":
         raise CliError("--cmd-shell, --cwd and --final require --cmd")
     return build_agent(args)
@@ -540,7 +555,11 @@ def _evaluate(
             "timeout": options.timeout,
             "jobs": jobs,
             "isolation_mode": "process" if isinstance(agent, Command) else "shared_agent",
-            **({"final": agent.final, "shell": agent.shell} if isinstance(agent, Command) else {}),
+            **(
+                {"final": agent.final, "shell": agent.shell, "workspace": agent.workspace}
+                if isinstance(agent, Command)
+                else {}
+            ),
         },
     )
     if isinstance(agent, Command):
@@ -827,6 +846,8 @@ def _probe_target(agent: Agent | Command, args: argparse.Namespace) -> int:
         )
         transcript = agent.record(probe, args.timeout)
         data = transcript.command or {}
+        if "workspace_path" in data:
+            print(f"Workspace: {data['workspace_path']}")
         count = data.get("span_count", 0)
         print(f"{'ok' if count else 'fail'}  OTLP spans: {count}")
         print("GenAI attributes: " + (", ".join(data.get("gen_ai_attributes", [])) or "none"))

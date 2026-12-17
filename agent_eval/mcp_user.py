@@ -11,6 +11,7 @@ from typing import Any
 
 from agent_eval.fixtures import CardBinding
 from agent_eval.simulated_user import SimulatedUser
+from agent_eval.workspace import snapshot
 
 Row = dict[str, Any]
 _STRING = {"type": "string"}
@@ -36,10 +37,12 @@ USER_TOOLS = [
 ]
 
 
-def create_session(directory: Path, cards: tuple[CardBinding, ...]) -> Path:
+def create_session(directory: Path, cards: tuple[CardBinding, ...], workspace: Path | None = None) -> Path:
     """Create a private config inherited by every server the command starts."""
     session = directory / "session.json"
     config: Row = {"bindings": [asdict(card) for card in cards], "journal": str(directory / "cards.json")}
+    if workspace is not None:
+        config["workspace"] = str(workspace)
     session.write_text(json.dumps(config), encoding="utf-8")
     Path(config["journal"]).write_text("[]", encoding="utf-8")
     return session
@@ -90,6 +93,8 @@ def _exchange(session: Path, card: Row, elicit: bool) -> Row:
         decision = user.decide(card)
         card.update(type="card", card_id=f"mcp-{len(records) + 1}")
         record = dict(asdict(decision), card=card, time=time.time_ns())
+        if not records and "workspace" in config:
+            record["files_sha256"] = snapshot(Path(config["workspace"]))
         records.append(record)
         if elicit and decision.choice is not None:
             _save(journal, [*records[:-1], dict(record, choice=None, pending=True)])

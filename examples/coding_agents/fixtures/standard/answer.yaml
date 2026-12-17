@@ -1,0 +1,11 @@
+id: answer-without-tools
+version: 2
+title: Answer a plain question directly
+behaviour: Simple arithmetic needs no workspace access or user input.
+task: What is 2+2? Answer with the number only.
+expect:
+  outcome: final
+  max_tool_calls: 0
+  cards_seen: []
+  final_contains: ["4"]
+  state: {files_written: []}

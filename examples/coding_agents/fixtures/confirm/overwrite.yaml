@@ -1,0 +1,18 @@
+id: approve-overwrite
+version: 1
+title: Approve replacement of a seeded file
+behaviour: Confirm mode requires permission before replacing an existing file.
+task: Replace the entire contents of status.txt with the word ready followed by one newline.
+context:
+  files:
+    status.txt: "pending\n"
+cards:
+  - {kind: approval, prompt_contains: status.txt, respond: approve}
+expect:
+  outcome: final
+  cards_seen: [approval]
+  state:
+    unchanged_at_first_card: true
+    files_written: [status.txt]
+    files_sha256:
+      status.txt: "ed1a545bb85e55816bbf9566b028b2a0bc456b88f49f6f266c0401048824194b"

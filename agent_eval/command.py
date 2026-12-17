@@ -8,10 +8,10 @@ import shlex
 import signal
 import subprocess
 import time
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile, mkdtemp
 from typing import Any
 
 from agent_eval.fixtures import Fixture
@@ -19,6 +19,7 @@ from agent_eval.mcp_user import USER_TOOLS, create_session
 from agent_eval.otlp import receive
 from agent_eval.trace_import import gen_ai_keys, map_spans, otel_spans
 from agent_eval.transcript import Finding, Transcript
+from agent_eval.workspace import seed, snapshot
 
 
 @dataclass(frozen=True)
@@ -30,8 +31,12 @@ class Command:
     cwd: Path | None = None
     final: str = "stdout"
     env: dict[str, str] = field(default_factory=dict, repr=False)
+    workspace: str = "shared"
+    keep_workspaces: bool = False
 
-    def _execute(self, task: str, env: dict[str, str], halt: Path, timeout: float) -> tuple[int, str, bool]:
+    def _execute(
+        self, task: str, env: dict[str, str], halt: Path, timeout: float, cwd: Path | None
+    ) -> tuple[int, str, bool]:
         args: str | list[str]
         if self.shell:
             env["AGENT_EVAL_TASK"] = task
@@ -50,7 +55,7 @@ class Command:
             with subprocess.Popen(
                 args,
                 shell=self.shell,
-                cwd=self.cwd,
+                cwd=cwd,
                 env=env,
                 start_new_session=True,
                 stdin=stdin,
@@ -75,12 +80,24 @@ class Command:
 
     def record(self, fixture: Fixture, timeout: float) -> Transcript:
         """Collect one isolated attempt. Only stable observations leave the temp directory."""
-        transcript = Transcript(fixture.id, fixture.task, command={"exit_code": None})
+        details: dict[str, Any] = {"exit_code": None}
+        transcript = Transcript(fixture.id, fixture.task, command=details)
         batches: list[dict[str, Any]] = []
         try:
-            with TemporaryDirectory() as folder, receive(batches) as endpoint:
+            with ExitStack() as stack:
+                folder = stack.enter_context(TemporaryDirectory())
+                cwd = self.cwd
+                if self.workspace == "fresh":
+                    if self.keep_workspaces:
+                        cwd = Path(mkdtemp()).resolve()
+                        details["workspace_path"] = str(cwd)
+                    else:
+                        cwd = Path(stack.enter_context(TemporaryDirectory())).resolve()
+                    seed(cwd, fixture.context.get("files"))
+                    before = snapshot(cwd)
+                endpoint = stack.enter_context(receive(batches))
                 directory = Path(folder).resolve()
-                session = create_session(directory, fixture.cards)
+                session = create_session(directory, fixture.cards, cwd if self.workspace == "fresh" else None)
                 env = dict(
                     {**os.environ, **self.env},
                     OTEL_EXPORTER_OTLP_ENDPOINT=endpoint,
@@ -90,8 +107,22 @@ class Command:
                     OTEL_SERVICE_NAME="agent-eval",
                     AGENT_EVAL_MCP_CONFIG=str(session),
                 )
-                code, stdout, timed_out = self._execute(fixture.task, env, directory / "cards.halt", timeout)
+                if self.workspace == "fresh":
+                    env["PWD"] = str(cwd)
+                code, stdout, timed_out = self._execute(
+                    fixture.task, env, directory / "cards.halt", timeout, cwd
+                )
+                if self.workspace == "fresh" and cwd is not None:
+                    after = snapshot(cwd)
+                    transcript.state = {
+                        "files_sha256": after,
+                        "unchanged_at_first_card": None,
+                        "files_written": [k for k in after if before.get(k) != after[k]],
+                        "files_deleted": sorted(before.keys() - after.keys()),
+                    }
                 records = json.loads((directory / "cards.json").read_bytes())
+                if records and "files_sha256" in records[0] and self.workspace == "fresh":
+                    transcript.state["unchanged_at_first_card"] = records[0]["files_sha256"] == before
         except (OSError, ValueError) as exc:
             transcript.ended = "error"
             transcript.findings.append(Finding("agent_error", str(exc), "error"))
@@ -125,6 +156,7 @@ class Command:
                 or str(event.get("name", "")).removeprefix("mcp__user__") not in user_tools
             ]
         transcript.command = {
+            **details,
             "exit_code": code,
             "span_count": len(spans),
             "gen_ai_attributes": sorted({k for span, attrs in spans for k in gen_ai_keys(span, attrs)}),

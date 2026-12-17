@@ -369,7 +369,7 @@ def _bindings_used(t: Transcript, fixture: Fixture) -> ContractCheck | None:
     if not fixture.cards:
         return None
     used = {a["binding"] for a in t.answers if isinstance(a.get("binding"), int)}
-    unused = SimulatedUser(fixture.cards, used).unused()
+    unused = [i for i in SimulatedUser(fixture.cards, used).unused() if not fixture.cards[i].optional]
     detail = [
         f"cards[{i}] ({fixture.cards[i].kind} -> {fixture.cards[i].respond!r}) was never matched by a card"
         for i in unused

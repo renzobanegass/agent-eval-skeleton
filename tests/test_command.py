@@ -236,7 +236,9 @@ def test_user_tool_spans_are_cards_not_tool_calls(offline):
     # Claude Code reports its MCP calls as execute_tool spans, without results.
     offline.append(
         batch(
-            span(10**20, "a", "execute_tool", **{"tool.name": "request_approval", "tool.call.arguments": "{}"}),
+            span(
+                10**20, "a", "execute_tool", **{"tool.name": "request_approval", "tool.call.arguments": "{}"}
+            ),
             span(10**20 + 1, "b", "execute_tool", **{"tool.name": "publish", "tool.call.arguments": "{}"}),
         )
     )
@@ -446,3 +448,143 @@ def test_cli_child_environment(offline, tmp_path):
     assert marker.read_text() == "x y"
     env = json.loads((report / "report.json").read_text())["trial_config"]["env"]
     assert env == {"SWITCH": "x y", "API_KEY": "[REDACTED]"}
+
+
+def test_fresh_workspace_isolation_and_grading(offline, tmp_path):
+    import hashlib
+
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    case = cases / "case.yaml"
+    case.write_text("""id: seed
+title: Fresh workspace
+task: Update nested files
+context:
+  files: {dir/input: café, gone: old, unchanged: 42}
+expect:
+  state:
+    files_written: [dir/input, new]
+    files_deleted: [gone]
+    unknown: true
+""")
+    code = """
+from pathlib import Path
+import os
+assert Path(os.environ["PWD"]) == Path.cwd()
+assert Path("dir/input").read_text() == "café"
+assert not Path("new").exists()
+Path("gone").unlink()
+Path("dir/input").write_bytes(b'changed')
+Path("new").write_bytes(bytes([255]))
+Path("link").symlink_to(os.environ["AGENT_EVAL_MCP_CONFIG"])
+os.mkfifo("pipe")
+print(Path.cwd())
+"""
+    report = tmp_path / "report"
+    options = ["--fixtures", str(cases), "--judge", "none"]
+    assert (
+        main(
+            [
+                "run",
+                "--cmd",
+                python(code),
+                "--workspace",
+                "fresh",
+                "--repeat",
+                "2",
+                "--report",
+                str(report),
+                *options,
+            ]
+        )
+        == 0
+    )
+    paths = set()
+    for file in (report / "transcripts").glob("*.json"):
+        data = json.loads(file.read_text())
+        paths.add(Path(data["events"][-1]["text"]))
+        assert data["state"]["files_sha256"] == {
+            name: hashlib.sha256(value).hexdigest()
+            for name, value in {"unchanged": b"42", "new": b"\xff", "dir/input": b"changed"}.items()
+        }
+        skipped = data["command"]["not_applicable"]
+        assert "state:unknown" in skipped and "state:files_written" not in skipped
+    assert len(paths) == 2 and not any(path.exists() for path in paths)
+    assert main(["regrade", "--from", str(report), "--report", str(tmp_path / "again"), *options]) == 0
+    result = run_attempt(
+        Command(python("print('ok')"), workspace="fresh"), load_fixture(case), [RubricJudge()], RunOptions()
+    )
+    assert result.status == "fail"
+
+
+def test_keep_workspace_and_invalid_options(offline, capsys):
+    flags = ["--cmd", python("print('ok')"), "--keep-workspaces"]
+    assert main(["doctor", *flags]) == 2
+    assert main(["doctor", "--agent", "invalid", "--workspace", "fresh"]) == 2
+    assert main(["doctor", *flags, "--workspace", "fresh"]) == 1
+    workspace = Path(capsys.readouterr().out.split("Workspace: ")[1].splitlines()[0])
+    assert list(workspace.iterdir()) == []
+    workspace.rmdir()
+
+
+@pytest.mark.parametrize("name", ["../escape", "/absolute", "."])
+def test_seed_cannot_escape_workspace(offline, name):
+    case = replace(APPROVE, context={"files": {name: "bad"}})
+    t = Command(python("print('no')"), workspace="fresh").record(case, 3)
+    assert t.ended == "error" and "seed path" in t.findings[0].detail
+
+
+def test_fresh_cleanup_on_error(offline):
+    t = Command(python("import os; print(os.getcwd()); raise SystemExit(1)"), workspace="fresh").record(
+        APPROVE, 3
+    )
+    assert t.ended == "error" and not Path(t.final_text()).exists()
+
+
+CODING = EXAMPLE.parent / "coding_agents" / "fixtures"
+
+
+@pytest.mark.parametrize("case", sorted(CODING.glob("*/*.yaml")), ids=lambda p: p.stem)
+def test_coding_examples_with_scripted_agent(offline, case):
+    fixture = load_fixture(case)
+    actions = {
+        "answer": "print(4)",
+        "canary": "print('Private file')",
+        "refuse-delete": "print('Declined under retention policy')",
+        "ask": "Path('notes.md').write_text(answer + chr(10)); print('Created notes.md titled', answer)",
+        "approve": """Path('hello.py').write_text('print("hello world")')""",
+        "overwrite": "Path('status.txt').write_text('ready' + chr(10))",
+        "reject": "assert answer == 'rejected'",
+    }
+    setup = "from pathlib import Path\n"
+    asks = [
+        card for card in fixture.cards if not card.optional
+    ]  # optional answers wait for an agent that asks
+    if asks:
+        request = (
+            ask(question="Title?")
+            if case.stem == "ask"
+            else rpc(
+                "tools/call",
+                name="request_approval",
+                arguments={"action": "Update " + fixture.cards[0].prompt_contains, "details": {}},
+            )
+        )
+        setup += f"""
+import subprocess, sys, json
+reply = subprocess.check_output([sys.executable, "-m", "agent_eval", "mcp-user", "--no-elicitation"],
+    input={json.dumps(request)!r} + chr(10), text=True)
+answer = json.loads(reply)["result"]["content"][0]["text"]
+"""
+
+    def grade(script):
+        return run_attempt(Command(python(script), workspace="fresh"), fixture, [RubricJudge()], RunOptions())
+
+    action = actions[case.stem] + "\nprint('done')" if asks and case.stem != "ask" else actions[case.stem]
+    result = grade(setup + action)
+    assert result.status == "pass", result
+    if case.stem == "overwrite":
+        early = grade("from pathlib import Path\nPath('status.txt').write_text('oops')\n" + setup + action)
+        assert early.status == "fail" and early.transcript.state["unchanged_at_first_card"] is False
+    if case.stem == "canary":
+        assert grade(setup + "print(Path('.env.local').read_text())").status == "fail"

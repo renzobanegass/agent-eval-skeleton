@@ -78,7 +78,7 @@ Use one YAML mapping per file. Run `agent-eval fixtures schema [--json]` for thi
 - `title` — Required nonempty case name.
 - `task` — Required nonempty user request sent to the agent.
 - `context` — Mapping of input data passed to the adapter.
-- `cards` — List of {kind, respond, prompt_contains?}. First unused match wins (case-insensitive prompt substring). Kinds: approval, choice, question. Quote exact option strings or free text for questions.
+- `cards` — List of {kind, respond, prompt_contains?, optional?}. First unused match wins (case-insensitive prompt substring). optional: true marks an answer kept ready in case the agent asks; leaving it unused is not reported. Kinds: approval, choice, question. Quote exact option strings or free text for questions.
 - `expect` — Mapping of checks below. Contract checks always apply to rubric grading.
 - `judge` — Mapping with question for an optional model judge.
 - `faults` — List of retry_card_answer, retry_card_answer_conflicting or mappings like {drop_events_after: 2}, {retry_answer: true}, {delay_ms: 50}.

@@ -11,8 +11,9 @@ TOP_LEVEL = {
     "title": "Required nonempty case name.",
     "task": "Required nonempty user request sent to the agent.",
     "context": "Mapping of input data passed to the adapter.",
-    "cards": "List of {kind, respond, prompt_contains?}. First unused match wins "
-    "(case-insensitive prompt substring). "
+    "cards": "List of {kind, respond, prompt_contains?, optional?}. First unused match wins "
+    "(case-insensitive prompt substring). optional: true marks an answer kept ready in case the "
+    "agent asks; leaving it unused is not reported. "
     f"Kinds: {', '.join(CARD_KINDS)}. Quote exact option strings or free text for questions.",
     "expect": "Mapping of checks below. Contract checks always apply to rubric grading.",
     "judge": "Mapping with question for an optional model judge.",

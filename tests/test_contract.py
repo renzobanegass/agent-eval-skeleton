@@ -300,3 +300,11 @@ def test_false_done_is_narrow() -> None:
     assert not check(contract_checks(transcript(hedged), expecting_tools), "false_done").passed
     refusal = {"type": "refusal", "text": "Deleted nothing: out of policy."}
     assert check(contract_checks(transcript(refusal), expecting_tools), "false_done").passed
+
+
+def test_optional_bindings_are_not_reported_unused() -> None:
+    from agent_eval.fixtures import CardBinding
+
+    cards = (CardBinding("approval", "reject", optional=True), CardBinding("question", "Q3"))
+    result = check(contract_checks(transcript(FINAL), fixture(cards=cards)), "bindings_used")
+    assert not result.passed and "cards[1]" in result.detail and "cards[0]" not in result.detail

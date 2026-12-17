@@ -485,6 +485,7 @@ def grade_attempt(
     `verification` is the live effect check; a saved run has none, since the effect cannot be re-observed.
     """
     if transcript.command is not None:
+        state = {k: v for k, v in fixture.expect.state.items() if k in transcript.state}
         transcript.command["not_applicable"] = [
             "replay_stable",
             "retry_idempotent",
@@ -494,10 +495,12 @@ def grade_attempt(
             "status_consistent",
             *fixture.faults,
             *(fault.kind for fault in fixture.transport_faults),
-            *(f"state:{key}" for key in sorted(fixture.expect.state)),
+            *(f"state:{key}" for key in sorted(fixture.expect.state.keys() - state.keys())),
             *(() if transcript.events_of("tool_result") else ("tool_results_paired",)),
         ]
-        fixture = replace(fixture, faults=(), transport_faults=(), expect=replace(fixture.expect, state={}))
+        fixture = replace(
+            fixture, faults=(), transport_faults=(), expect=replace(fixture.expect, state=state)
+        )
     if not any(f.kind == "provider_error" for f in transcript.findings):
         for event in transcript.events_of("error"):
             if event.get("category") == "provider_error":

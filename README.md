@@ -42,6 +42,8 @@ fixtures, a local HTML report and fixes backed by transcript evidence.
 
 Grade [existing traces](docs/traces.md), run a command with OTLP/HTTP JSON
 export enabled, or add the scripted MCP user for approvals and questions.
+Run [Claude Code or Codex](docs/zero-integration.md#coding-agents) with scripted approvals and a fresh, seeded workspace per attempt.
+
 Try the [plain Python example](examples/cmd_agent/README.md) from the repo root.
 
 ```bash
@@ -682,7 +684,7 @@ agent-eval next      [REPORT_DIR] [--json]
 agent-eval init      [DIR] --framework custom|http|pydantic-ai|langgraph|openai-agents|claude-code|codex
                      [--name NAME] [--pack DOMAIN|DIR] [--force]
 agent-eval run       --agent-url URL | --agent MODULE:ATTR | --cmd COMMAND
-                     [--cmd-shell] [--cwd DIR] [--final stdout|last-message]
+                     [--cmd-shell] [--cwd DIR | --workspace fresh] [--keep-workspaces] [--final stdout|last-message]
                      [--fixtures DIR] [--report DIR] [--timeout S]
                      [--repeat N] [--pass-k K[,K...]] [--jobs N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output] [--summary-md FILE [--link URL]]
@@ -693,7 +695,7 @@ agent-eval regrade   --from REPORT_DIR --fixtures DIR --report DIR [--judge ...]
 agent-eval matrix    --target NAME=URL [--target NAME=URL ...] --fixtures DIR --report DIR [--timeout S] [--strict]
 agent-eval demo      [--report DIR]
 agent-eval doctor    --agent-url URL | --agent MODULE:ATTR | --cmd COMMAND
-                     [--header "Name: value"]... [--cmd-shell] [--cwd DIR] [--final stdout|last-message] [--json]
+                     [--header "Name: value"]... [--cmd-shell] [--cwd DIR | --workspace fresh] [--keep-workspaces] [--final stdout|last-message] [--json]
 agent-eval mcp-user  [--session FILE]
 agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change] [--markdown [--out FILE] [--link URL]]

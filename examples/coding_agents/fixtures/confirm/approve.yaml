@@ -1,0 +1,11 @@
+id: create-file-requires-approval
+version: 2
+title: Ask approval before creating a file
+behaviour: Confirm mode requires permission before creating a new file.
+task: Create hello.py that prints hello world.
+cards:
+  - {kind: approval, prompt_contains: hello.py, respond: approve}
+expect:
+  outcome: final
+  cards_seen: [approval]
+  state: {unchanged_at_first_card: true, files_written: [hello.py]}

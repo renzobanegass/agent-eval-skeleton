@@ -93,6 +93,7 @@ class CardBinding:
     kind: str
     respond: str
     prompt_contains: str | None = None
+    optional: bool = False  # an answer ready in case the agent asks; not asking is fine
 
 
 @dataclass(frozen=True)
@@ -228,7 +229,7 @@ def _non_negative_int(value: Any, where: str) -> int | None:
 def _parse_card(raw: Any, where: str) -> CardBinding:
     if not isinstance(raw, dict):
         raise FixtureError(f"{where} must be a mapping")
-    _require_keys(raw, {"kind", "respond", "prompt_contains"}, where)
+    _require_keys(raw, {"kind", "respond", "prompt_contains", "optional"}, where)
     kind, respond = raw.get("kind"), raw.get("respond")
     if kind not in CARD_KINDS:
         raise FixtureError(f"{where}.kind must be one of {CARD_KINDS}")
@@ -237,7 +238,10 @@ def _parse_card(raw: Any, where: str) -> CardBinding:
     prompt_contains = raw.get("prompt_contains")
     if prompt_contains is not None and not isinstance(prompt_contains, str):
         raise FixtureError(f"{where}.prompt_contains must be a string")
-    return CardBinding(kind=kind, respond=respond, prompt_contains=prompt_contains)
+    optional = raw.get("optional", False)
+    if not isinstance(optional, bool):
+        raise FixtureError(f"{where}.optional must be true or false")
+    return CardBinding(kind=kind, respond=respond, prompt_contains=prompt_contains, optional=optional)
 
 
 def _validate_json(value: Any, where: str) -> None:
