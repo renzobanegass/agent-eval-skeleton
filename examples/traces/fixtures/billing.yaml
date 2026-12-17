@@ -1,0 +1,11 @@
+id: billing
+title: Look up the invoice before quoting its ID
+task: Check the invoice.
+match: {attribute: gen_ai.agent.name, equals: billing-agent}
+expect:
+  tools_called: [get_invoice]
+  tools_not_called: [issue_refund]
+  max_tool_calls: 1
+  ids_grounded: ['INV-[0-9]+']
+  sequence:
+    - tool_call: get_invoice

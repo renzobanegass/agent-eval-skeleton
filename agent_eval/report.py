@@ -1,8 +1,8 @@
 """Deterministic JSON + Markdown reports, ordered by fixture id, free of timestamps.
 
 Statuses, from least to most severe: pass < blocked < partial < fail < error.
-`decide_status` is the one place that rule lives; `write_report` is the one
-place transcripts are redacted before they touch disk.
+`decide_status` is the one place that rule lives; `write_report` is the report
+write boundary for redacting transcripts.
 """
 
 from __future__ import annotations
@@ -237,6 +237,12 @@ def summary_line(summary: dict[str, int]) -> str:
 
 def _run_lines(run: dict[str, Any]) -> list[str]:
     lines = []
+    if run.get("trace_id"):
+        lines.append(f"- Trace `{run['trace_id']}` · Policy `{run['policy_id']}`")
+    if run.get("not_applicable"):
+        lines.append("- not_applicable: " + ", ".join(run["not_applicable"]))
+    for warning in run.get("import_warnings", []):
+        lines.append(f"- import warning: {warning}")
     if run["error"]:
         lines.append(f"- error: {run['error']}")
     for finding in run["findings"]:

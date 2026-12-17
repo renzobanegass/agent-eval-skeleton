@@ -7,6 +7,11 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+### Added
+- [`agent-eval traces import` and `traces grade`](docs/traces.md) turn
+  Collector OTLP/JSON or native JSONL events into redacted transcripts
+  and grade them against fixture policies without a running agent.
+
 ## [0.7.0] — 2026-12-14
 
 ### Added

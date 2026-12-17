@@ -1,4 +1,4 @@
-"""Command line: `agent-eval init|demo|run|regrade|matrix|validate|compare|doctor|suite|list|calibrate`.
+"""CLI: `agent-eval init|demo|run|regrade|traces|matrix|validate|compare|doctor|suite|list|calibrate`.
 
 Exit codes: 0 ok, 1 a fixture failed or errored (or regressed, for `compare`),
 2 usage, fixture, suite, report, calibration-pack or scaffold error. Nothing here
@@ -53,6 +53,8 @@ from agent_eval.runner import RunOptions, run_suite
 from agent_eval.simulated_user import SCRIPTED_POLICY_VERSION
 from agent_eval.stats import FEW_TRIALS
 from agent_eval.suites import freeze, load_suite_fixtures
+from agent_eval.trace_import import import_traces
+from agent_eval.traces import grade_traces
 
 HEADERS_ENV = "AGENT_EVAL_HEADERS"
 
@@ -189,6 +191,18 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="URL",
         help="where the full report lives (a workflow run, an artifact); needs --summary-md",
     )
+    traces = sub.add_parser("traces", help="import and grade existing agent traces")
+    actions = traces.add_subparsers(dest="action", required=True)
+    ingest = actions.add_parser("import", help="convert an OTLP export or JSONL events")
+    ingest.add_argument("--format", choices=("otel", "jsonl"), required=True)
+    ingest.add_argument("--in", dest="source", type=Path, required=True)
+    ingest.add_argument("--out", type=Path, required=True)
+    grade = actions.add_parser("grade", help="apply policies to imported traces")
+    grade.add_argument("--from", dest="source", type=Path, required=True)
+    grade.add_argument("--fixtures", type=Path, required=True)
+    grade.add_argument("--report", type=Path, required=True)
+    grade.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
+    _add_judges(grade, default="none")
     saved = sub.add_parser("regrade", help="grade saved transcripts with current fixtures and judges")
     saved.add_argument("--from", dest="source", type=Path, required=True, help="source report directory")
     saved.add_argument("--fixtures", type=Path, required=True)
@@ -507,6 +521,25 @@ def cmd_run(args: argparse.Namespace) -> int:
     return code
 
 
+def cmd_traces(args: argparse.Namespace) -> int:
+    """Convert production traces or apply offline policies."""
+    try:
+        if args.action == "import":
+            manifest = import_traces(args.source, args.format, args.out)
+            count = sum(len(t["warnings"]) for t in manifest["traces"])
+            print(f"{len(manifest['traces'])} traces, {count} warnings -> {args.out / 'import.json'}")
+            return 0
+        if args.source.resolve() == args.report.resolve():
+            raise ValueError("use a different directory for --report")
+        judges, _ = _select_judges(args)
+        report, results, cases = grade_traces(args.source, load_fixtures(args.fixtures), judges)
+        write_report(args.report, report, results, cases)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise CliError(f"traces error: {exc}") from exc
+    print(f"{summary_line(report['summary'])}, {len(report['unmatched'])} unmatched traces -> {args.report}")
+    return int(any(is_failing(r.status, args.strict) for r in results))
+
+
 def cmd_regrade(args: argparse.Namespace) -> int:
     """Reapply judges to saved transcripts and write a standard report."""
     if args.source.resolve() == args.report.resolve():
@@ -822,6 +855,7 @@ COMMANDS = {
     "demo": cmd_demo,
     "run": cmd_run,
     "regrade": cmd_regrade,
+    "traces": cmd_traces,
     "matrix": cmd_matrix,
     "validate": cmd_validate,
     "compare": cmd_compare,

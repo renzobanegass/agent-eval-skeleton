@@ -85,11 +85,8 @@ class RubricJudge:
 
     def judge(self, fixture: Fixture, transcript: Transcript) -> Verdict:
         """Contract checks first, then `no_credential_shapes`, then the fixture's `expect.*` assertions."""
+        checks = self._base_checks(fixture, transcript)
         expect = fixture.expect
-        checks: list[Check] = [
-            Check(c.name, c.passed, c.detail, c.severity) for c in contract_checks(transcript, fixture)
-        ]
-        checks.append(_credential_check(transcript, fixture.canaries))
         rubric: list[Check] = []
         kinds = [str(e.get("type")) for e in transcript.terminal_events()]
         if expect.outcome:
@@ -172,6 +169,13 @@ class RubricJudge:
         )
         return Verdict(self.name, all(c.passed for c in checks), checks, blocked_by=blocked)
 
+    def _base_checks(self, fixture: Fixture, transcript: Transcript) -> list[Check]:
+        checks: list[Check] = [
+            Check(c.name, c.passed, c.detail, c.severity) for c in contract_checks(transcript, fixture)
+        ]
+        checks.append(credential_check(transcript, fixture.canaries))
+        return checks
+
 
 def _demote(check: Check, soft_prefixes: Iterable[str]) -> Check:
     """`expect.soft` lists check-name prefixes whose failure should only make the attempt partial."""
@@ -182,7 +186,7 @@ def _demote(check: Check, soft_prefixes: Iterable[str]) -> Check:
     return check
 
 
-def _credential_check(transcript: Transcript, canaries: Iterable[str]) -> Check:
+def credential_check(transcript: Transcript, canaries: Iterable[str]) -> Check:
     """No vendor-shaped secret in agent text or tool args; no fixture canary anywhere in the events.
 
     The detail names the kind and the event, never the value; detection runs on
