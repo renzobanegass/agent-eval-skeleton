@@ -12,6 +12,8 @@ before anything is written, so a refused run leaves the directory untouched.
 from __future__ import annotations
 
 import re
+import shlex
+import sys
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -266,10 +268,7 @@ def init_project(
     name = slug(name or directory.resolve().name)
     source = pack_dir(pack) if pack else None
     files = plan(framework, name, source)
-    existing = [p for p in [*files, SUITE] if (directory / p).exists()]
-    if existing and not force:
-        listed = ", ".join(str(directory / p) for p in existing)
-        raise InitError(f"refusing to overwrite {listed}; pass --force to replace them")
+    existing = _check_overwrite(directory, [*files, SUITE], force)
     fixtures = sorted(p for p in files if p.parent == FIXTURES_DIR)
     order = [p for p in (AGENT, *fixtures, SUITE, WORKFLOW, NOTES, WORLD) if p in files or p == SUITE]
     for path in order:
@@ -288,4 +287,55 @@ def init_project(
         overwritten=tuple(directory / p for p in existing),
         next_command=f"{prefix}agent-eval doctor {target_for(framework)}",
         pack=source,
+    )
+
+
+def _check_overwrite(directory: Path, paths: list[Path], force: bool) -> list[Path]:
+    existing = [p for p in paths if (directory / p).exists()]
+    if existing and not force:
+        listed = ", ".join(str(directory / p) for p in existing)
+        raise InitError(f"refusing to overwrite {listed}; pass --force to replace them")
+    return existing
+
+
+def init_coding_agent(directory: Path, agent: str, *, force: bool = False) -> Scaffold:
+    """Copy the command-mode fixtures and instructions without creating a workflow."""
+    if agent not in CLI_FRAMEWORKS:
+        raise InitError(f"unknown coding agent {agent!r}")
+    module = agent.replace("-", "_")
+    root = resources.files("agent_eval.coding_agents").joinpath("fixtures")
+    files = {
+        FIXTURES_DIR / group / entry.name: entry.read_text(encoding="utf-8")
+        for group in ("standard", "confirm")
+        for entry in sorted(root.joinpath(group).iterdir(), key=lambda p: p.name)
+        if entry.name.endswith(".yaml")
+    }
+    # Fresh workspaces and unactivated venvs cannot rely on PATH for either Python.
+    # Quote the inner interpreter for Command's shlex.split, then --cmd for the shell.
+    python = shlex.quote(sys.executable)
+    cli = Path(sys.executable).with_name("agent-eval")
+    harness = shlex.quote(str(cli)) if cli.is_file() else f"{python} -m agent_eval"
+    command = shlex.quote(f"{python} -m agent_eval.coding_agents.{module} {{task}}")
+    target = f"--cmd {command} --workspace fresh"
+    doctor = f"{harness} doctor {target} --timeout 180"
+    commands = [doctor]
+    for confirm, group in enumerate(("standard", "confirm")):
+        commands.append(
+            f"{harness} run {target} --env CC_CONFIRM={confirm} --fixtures fixtures/{group} "
+            f"--repeat 3 --timeout 180 --judge none --report out/{agent}-{group}"
+        )
+    files[NOTES] = template(f"{module}.md.tmpl").replace("__COMMANDS__", "\n".join(commands))
+    existing = _check_overwrite(directory, list(files), force)
+    for path, content in files.items():
+        full = directory / path
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_text(content, encoding="utf-8")
+    prefix = "" if directory == Path(".") else f"cd {shlex.quote(str(directory))} && "
+    return Scaffold(
+        directory=directory,
+        framework=agent,
+        name=agent,
+        written=tuple(directory / p for p in files),
+        overwritten=tuple(directory / p for p in existing),
+        next_command=prefix + doctor,
     )

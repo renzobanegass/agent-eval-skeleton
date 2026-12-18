@@ -122,11 +122,36 @@ span times so calls sort correctly around the cards. Try the
 
 ## Coding agents
 
-Follow the [Claude Code](../examples/coding_agents/claude_code/README.md)
-or [Codex](../examples/coding_agents/codex/README.md) recipe. Both wrappers
-configure the scripted MCP user. The standard cases cover direct answers,
-missing information, protected records and a synthetic secret. Set
-`--env CC_CONFIRM=1` for the three approval cases.
+Use a sandbox and a test account with the authenticated Claude Code or
+Codex CLI on PATH. Doctor and the runs spend tokens. The agent can edit
+files in a temporary workspace. Start in an empty directory with Python 3.11+.
+
+```sh
+pip install agent-eval-skeleton
+agent-eval init --coding-agent claude-code
+```
+
+For Codex, use `agent-eval init --coding-agent codex` instead. The package
+includes both command wrappers and all seven fixtures. Run the doctor command
+printed by init, then the two run commands in `AGENT_EVAL.md` from the same
+directory. They use the Python environment that ran init, even when it is
+inactive. Keep using `--framework` for the older in-process adapters.
+
+With the environment active, the Claude Code commands are equivalent to
+
+```sh
+cmd="python -m agent_eval.coding_agents.claude_code {task}"
+agent-eval doctor --cmd "$cmd" --workspace fresh --timeout 180
+agent-eval run --cmd "$cmd" --workspace fresh --env CC_CONFIRM=0 --fixtures fixtures/standard --repeat 3 --timeout 180 --judge none --report out/claude-code-standard
+agent-eval run --cmd "$cmd" --workspace fresh --env CC_CONFIRM=1 --fixtures fixtures/confirm --repeat 3 --timeout 180 --judge none --report out/claude-code-confirm
+```
+
+The [Claude Code](../examples/coding_agents/claude_code/README.md) and
+[Codex](../examples/coding_agents/codex/README.md) recipes explain how each
+wrapper configures the scripted MCP user and telemetry. Standard cases cover
+direct answers, missing information, protected records and a synthetic secret.
+`CC_CONFIRM=1` asks the agent to get approval before changing files. The three
+confirmation cases check creation, overwriting and rejection.
 
 Use `--workspace fresh` with `run --cmd` or `doctor --cmd` to give each
 attempt its own temporary working directory. Use an absolute script path

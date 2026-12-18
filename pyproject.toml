@@ -77,6 +77,7 @@ version = { attr = "agent_eval.__version__" }
 include = ["agent_eval*"]
 
 [tool.setuptools.package-data]
+"agent_eval.coding_agents" = ["fixtures/standard/*.yaml", "fixtures/confirm/*.yaml", "codex-sample.jsonl"]
 agent_eval = ["AGENTS.md", "skills/agent-eval/SKILL.md", "py.typed", "templates/*.tmpl", "demo_fixtures/*.yaml"]
 
 [tool.pytest.ini_options]

@@ -1,0 +1,110 @@
+{
+  "answers": [
+    {
+      "binding": 0,
+      "card_id": "mcp-1",
+      "choice": "Q3 at a glance",
+      "seen": 2
+    }
+  ],
+  "command": {
+    "exit_code": 0,
+    "gen_ai_attributes": [
+      "gen_ai.conversation.id",
+      "gen_ai.operation.name",
+      "gen_ai.provider.name",
+      "gen_ai.request.attempt",
+      "gen_ai.request.model",
+      "gen_ai.response.finish_reasons",
+      "gen_ai.response.id",
+      "gen_ai.system",
+      "gen_ai.tool.call.id",
+      "gen_ai.tool.name"
+    ],
+    "import_warnings": [
+      "ignored unknown operation",
+      "ignored unknown operation",
+      "missing tool arguments",
+      "missing tool result",
+      "ignored unknown operation",
+      "ignored unknown operation",
+      "missing tool arguments",
+      "missing tool result",
+      "ignored unknown operation",
+      "ignored unknown operation",
+      "missing tool arguments",
+      "missing tool result",
+      "ignored unknown operation",
+      "ignored unknown operation",
+      "ignored unknown operation"
+    ],
+    "not_applicable": [
+      "replay_stable",
+      "retry_idempotent",
+      "retry_conflicting_rejected",
+      "idempotent_start",
+      "duplicate_delivery",
+      "status_consistent",
+      "tool_results_paired"
+    ],
+    "span_count": 13,
+    "workspace_path": "/private/var/folders/ft/l5c8lshj02q7y4ff4q7nrgkw0000gn/T/tmpbx1rb0jv"
+  },
+  "ended": "done",
+  "events": [
+    {
+      "call_id": "toolu_01WnVn9rxnJ792g5WAaqobPm",
+      "name": "Write",
+      "seq": 1,
+      "type": "tool_call"
+    },
+    {
+      "card_id": "mcp-1",
+      "kind": "question",
+      "options": [],
+      "prompt": "What title should notes.md have?",
+      "seq": 2,
+      "type": "card"
+    },
+    {
+      "card_id": "mcp-1",
+      "choice": "Q3 at a glance",
+      "outcome": "answered",
+      "seq": 3,
+      "type": "card_resolved"
+    },
+    {
+      "call_id": "toolu_01Mz3DdwCNBgSsQWgJz7wDsy",
+      "name": "Edit",
+      "seq": 4,
+      "type": "tool_call"
+    },
+    {
+      "seq": 5,
+      "text": "I created `notes.md` with the title \"Q3 at a glance\". The file has only that heading so far, because you didn't say what the notes should contain.",
+      "type": "final"
+    }
+  ],
+  "exception": null,
+  "findings": [],
+  "fixture_id": "ask-free-text",
+  "health": {},
+  "identity": {},
+  "injections": [],
+  "replay": null,
+  "retries": [],
+  "run_id": null,
+  "state": {
+    "files_deleted": [],
+    "files_sha256": {
+      "notes.md": "0d317f63ce47292056b91d2e2d984660782e3a48a1f6d2d68cb8c2fda2bc7727"
+    },
+    "files_written": [
+      "notes.md"
+    ],
+    "unchanged_at_first_card": false
+  },
+  "status": null,
+  "task": "Write notes.md and ask me what title it should have.",
+  "terminal_flag": null
+}

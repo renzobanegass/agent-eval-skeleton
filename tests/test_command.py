@@ -541,7 +541,7 @@ def test_fresh_cleanup_on_error(offline):
     assert t.ended == "error" and not Path(t.final_text()).exists()
 
 
-CODING = EXAMPLE.parent / "coding_agents" / "fixtures"
+CODING = EXAMPLE.parents[1] / "agent_eval" / "coding_agents" / "fixtures"
 
 
 @pytest.mark.parametrize("case", sorted(CODING.glob("*/*.yaml")), ids=lambda p: p.stem)

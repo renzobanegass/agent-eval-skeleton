@@ -25,7 +25,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, cast
 
-from agent_eval import fixture_reference
+from agent_eval import __version__, fixture_reference
 from agent_eval.calibrate import (
     CalibrationError,
     calibrate,
@@ -53,7 +53,15 @@ from agent_eval.doctor import PROBE_TASK, run_doctor
 from agent_eval.drafts import draft
 from agent_eval.fixtures import CardBinding, Expectation, Fixture, FixtureError, load_fixtures
 from agent_eval.html_report import write_html
-from agent_eval.init import FRAMEWORKS, InitError, init_project, pack_catalog, pack_choices
+from agent_eval.init import (
+    CLI_FRAMEWORKS,
+    FRAMEWORKS,
+    InitError,
+    init_coding_agent,
+    init_project,
+    pack_catalog,
+    pack_choices,
+)
 from agent_eval.judge import JUDGE_CHOICES, JUDGE_ENV, SOFT, Judge, judge_configuration, select_judges
 from agent_eval.matrix import MatrixError, parse_targets, write_matrix
 from agent_eval.mcp_user import serve
@@ -155,6 +163,7 @@ def _add_judges(parser: argparse.ArgumentParser, *, default: str) -> None:
 def build_parser() -> argparse.ArgumentParser:
     """The `agent-eval` argument parser with every subcommand."""
     parser = argparse.ArgumentParser(prog="agent-eval", description="Black-box evals for LLM agents.")
+    parser.add_argument("--version", action="version", version=f"agent-eval-skeleton {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("agent-guide", help="print the coding agent workflow")
     scan = sub.add_parser("detect", help="inspect a project without running its code")
@@ -170,14 +179,15 @@ def build_parser() -> argparse.ArgumentParser:
     steps = sub.add_parser("next", help="prioritize failed checks with transcript evidence")
     steps.add_argument("report", nargs="?", type=Path, default=Path("out"))
     steps.add_argument("--json", action="store_true")
-    init = sub.add_parser(
-        "init", help="scaffold an adapter, a first fixture, a frozen suite, a workflow and the next commands"
-    )
+    init = sub.add_parser("init", help="scaffold a framework adapter or coding agent evaluation")
     init.add_argument("directory", nargs="?", type=Path, default=Path("."), help="where to write (default .)")
-    init.add_argument(
+    target = init.add_mutually_exclusive_group(required=True)
+    target.add_argument(
+        "--coding-agent", choices=CLI_FRAMEWORKS, help="write command-mode fixtures and instructions"
+    )
+    target.add_argument(
         "--framework",
         choices=FRAMEWORKS,
-        required=True,
         help="what agent.py is built for; `http` writes no adapter, your service speaks the contract",
     )
     init.add_argument("--name", help="agent name for identity and docs (default: the directory's name)")
@@ -450,7 +460,14 @@ def model_judge_off_line(judges: Sequence[Judge], choice: str, fixtures: Sequenc
 def cmd_init(args: argparse.Namespace) -> int:
     """`init`: write the scaffold, print one line per file and the command to run next."""
     try:
-        scaffold = init_project(args.directory, args.framework, args.name, force=args.force, pack=args.pack)
+        if args.coding_agent:
+            if args.pack or args.name:
+                raise InitError("--pack and --name require --framework")
+            scaffold = init_coding_agent(args.directory, args.coding_agent, force=args.force)
+        else:
+            scaffold = init_project(
+                args.directory, args.framework, args.name, force=args.force, pack=args.pack
+            )
     except (InitError, FixtureError, OSError) as exc:
         raise CliError(f"init error: {exc}") from exc
     for path in scaffold.written:

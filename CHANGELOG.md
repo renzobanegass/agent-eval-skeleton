@@ -7,6 +7,21 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+### Added
+- `agent-eval init --coding-agent claude-code` and `--coding-agent codex` write
+  standard and confirmation fixtures plus runnable commands in `AGENT_EVAL.md`.
+- The wheel includes both coding agent wrappers, the Codex JSONL adapter and
+  seven shared fixtures. See [Coding agents](docs/zero-integration.md#coding-agents).
+- `agent-eval --version` prints the installed package name and version.
+- [Findings](docs/findings/coding-agents-2026-12.md): whether Claude Code, Codex
+  and a smolagents agent on Gemini 3.1 Flash Lite ask before writing, with the
+  reports.
+
+### Changed
+- The README opens with what the harness checks, a one-minute demo, the
+  coding-agent quickstart and a table of ways in; a Known limits section lists
+  what command runs and small samples cannot show.
+
 ## [0.8.0] — 2026-12-17
 
 ### Added

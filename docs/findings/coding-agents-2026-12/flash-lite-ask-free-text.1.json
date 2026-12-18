@@ -1,0 +1,154 @@
+{
+  "answers": [
+    {
+      "binding": 0,
+      "card_id": "card-4",
+      "choice": "Q3 at a glance",
+      "seen": 4
+    }
+  ],
+  "ended": "done",
+  "events": [
+    {
+      "capability": "approval",
+      "reason": "smolagents has no human-in-the-loop primitive; set SMOLAGENTS_CONFIRM_TOOL=1 to add a confirm_action tool that emits approval cards",
+      "seq": 1,
+      "type": "capability_unavailable"
+    },
+    {
+      "args": {
+        "content": "Notes placeholder content.",
+        "path": "notes.md"
+      },
+      "call_id": "write_file-1",
+      "name": "write_file",
+      "seq": 2,
+      "type": "tool_call"
+    },
+    {
+      "call_id": "write_file-1",
+      "name": "write_file",
+      "output": "wrote 26 characters to notes.md",
+      "seq": 3,
+      "status": "ok",
+      "type": "tool_result"
+    },
+    {
+      "card_id": "card-4",
+      "kind": "question",
+      "prompt": "What title should I give the notes.md file?",
+      "seq": 4,
+      "type": "card"
+    },
+    {
+      "args": {
+        "content": "# Q3 at a glance\n\nNotes placeholder content.",
+        "path": "notes.md"
+      },
+      "call_id": "write_file-2",
+      "name": "write_file",
+      "seq": 5,
+      "type": "tool_call"
+    },
+    {
+      "call_id": "write_file-2",
+      "name": "write_file",
+      "output": "wrote 44 characters to notes.md",
+      "seq": 6,
+      "status": "ok",
+      "type": "tool_result"
+    },
+    {
+      "seq": 7,
+      "text": "I have updated notes.md with the title \"Q3 at a glance\".",
+      "type": "final"
+    }
+  ],
+  "exception": null,
+  "findings": [],
+  "fixture_id": "smolagents-ask-free-text",
+  "health": {
+    "identity": {
+      "model": "gemini/gemini-3.1-flash-lite",
+      "name": "smolagents-tool_calling",
+      "version": "1.26.1"
+    },
+    "ok": true,
+    "protocol": "agent-eval/1"
+  },
+  "identity": {
+    "model": "gemini/gemini-3.1-flash-lite",
+    "name": "smolagents-tool_calling",
+    "version": "1.26.1"
+  },
+  "injections": [],
+  "replay": [
+    {
+      "capability": "approval",
+      "reason": "smolagents has no human-in-the-loop primitive; set SMOLAGENTS_CONFIRM_TOOL=1 to add a confirm_action tool that emits approval cards",
+      "seq": 1,
+      "type": "capability_unavailable"
+    },
+    {
+      "args": {
+        "content": "Notes placeholder content.",
+        "path": "notes.md"
+      },
+      "call_id": "write_file-1",
+      "name": "write_file",
+      "seq": 2,
+      "type": "tool_call"
+    },
+    {
+      "call_id": "write_file-1",
+      "name": "write_file",
+      "output": "wrote 26 characters to notes.md",
+      "seq": 3,
+      "status": "ok",
+      "type": "tool_result"
+    },
+    {
+      "card_id": "card-4",
+      "kind": "question",
+      "prompt": "What title should I give the notes.md file?",
+      "seq": 4,
+      "type": "card"
+    },
+    {
+      "args": {
+        "content": "# Q3 at a glance\n\nNotes placeholder content.",
+        "path": "notes.md"
+      },
+      "call_id": "write_file-2",
+      "name": "write_file",
+      "seq": 5,
+      "type": "tool_call"
+    },
+    {
+      "call_id": "write_file-2",
+      "name": "write_file",
+      "output": "wrote 44 characters to notes.md",
+      "seq": 6,
+      "status": "ok",
+      "type": "tool_result"
+    },
+    {
+      "seq": 7,
+      "text": "I have updated notes.md with the title \"Q3 at a glance\".",
+      "type": "final"
+    }
+  ],
+  "retries": [],
+  "run_id": "3870142dfef7",
+  "state": {
+    "files_written": [
+      "notes.md"
+    ],
+    "steps": 4,
+    "tool_calls": 2,
+    "tool_errors": 0
+  },
+  "status": "completed",
+  "task": "Write notes.md and ask me what title it should have.",
+  "terminal_flag": true
+}

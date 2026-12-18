@@ -71,6 +71,13 @@ def test_sdist_and_wheel_carry_fixtures_tests_and_type_marker(tmp_path: Path) ->
         for guide in ("AGENTS.md", "skills/agent-eval/SKILL.md"):
             assert whl.read(f"agent_eval/{guide}") == (ROOT / guide).read_bytes()
         assert demo_files <= set(whl.namelist())
+        coding = ROOT / "agent_eval" / "coding_agents"
+        assets = [*coding.glob("fixtures/*/*.yaml"), coding / "codex-sample.jsonl"]
+        assert len(assets) == 8
+        for name in ("__init__", "claude_code", "codex", "codex_otel"):
+            assert f"agent_eval/coding_agents/{name}.py" in whl.namelist()
+        for path in assets:
+            assert whl.read(path.relative_to(ROOT).as_posix()) == path.read_bytes()
         assert "agent_eval/py.typed" in whl.namelist()
         assert templates <= set(whl.namelist()), "the wheel must carry the `init` templates"
 
