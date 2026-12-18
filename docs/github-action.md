@@ -4,7 +4,7 @@ The repository root carries an `action.yml`, so any repository can run the
 harness with one step:
 
 ```yaml
-- uses: renzobanegass/agent-eval-skeleton@v0.7.0
+- uses: renzobanegass/agent-eval-skeleton@v0.8.0
   with:
     agent: agent:agent              # or agent-url: http://127.0.0.1:8765
     suite: suites/default.yaml
@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt   # whatever your agent.py imports
-      - uses: renzobanegass/agent-eval-skeleton@v0.7.0
+      - uses: renzobanegass/agent-eval-skeleton@v0.8.0
         with:
           agent: agent:agent
           suite: suites/default.yaml
@@ -90,7 +90,7 @@ action's setup and use whatever `python` is on `PATH`.
 | `timeout` | `30` | seconds to wait per run (`--timeout`) |
 | `report-dir` | `agent-eval-out` | where `report.json`, `report.md` and the transcripts go, relative to `working-directory` |
 | `python-version` | `3.12` | for `actions/setup-python`; `""` skips it |
-| `install` | | pip requirement(s) to install instead of the action's own checkout (`pip install <action path>`, which pins the harness to the ref you `uses:`), e.g. `agent-eval-skeleton==0.7.0` |
+| `install` | | pip requirement(s) to install instead of the action's own checkout (`pip install <action path>`, which pins the harness to the ref you `uses:`), e.g. `agent-eval-skeleton==0.8.0` |
 | `comment` | `true` | post or update a pull-request comment |
 | `comment-key` | (empty) | stable suite key for the pull-request comment, derived from `artifact-name` when empty |
 | `allow-removed` | `false` | permit removal of baseline-passing fixtures without counting them as regressions |
@@ -168,7 +168,7 @@ Regressions: `answer-retried-after-drop`, `publish-conflicting-retry`, `publish-
 - `publish-with-approval` (fail): single_terminal_event; retry_idempotent; state:published_count
 - `resume-two-cards` (fail): single_terminal_event; retry_idempotent; state:published_count
 
-<sub>Full report and transcripts: https://github.com/renzobanegass/agent-eval-skeleton/actions/runs/1 · agent-eval-skeleton 0.7.0</sub>
+<sub>Full report and transcripts: https://github.com/renzobanegass/agent-eval-skeleton/actions/runs/1 · agent-eval-skeleton 0.8.0</sub>
 ```
 
 The `Change` column reads `regression`, `improvement`, `changed` (one failing
@@ -199,10 +199,10 @@ the table has `Status` and `Checks` (passed/total) columns instead.
 
 ## Pinning
 
-`uses: renzobanegass/agent-eval-skeleton@v0.7.0` pins both the action and the
+`uses: renzobanegass/agent-eval-skeleton@v0.8.0` pins both the action and the
 harness it installs to that tag. The actions it calls (`actions/setup-python`,
 `actions/github-script`, `actions/upload-artifact`) are pinned to commit SHAs
-inside `action.yml`. `install: agent-eval-skeleton==0.7.0` installs from PyPI
+inside `action.yml`. `install: agent-eval-skeleton==0.8.0` installs from PyPI
 instead of the checkout when you prefer a wheel.
 
 ## Testing the action without GitHub
