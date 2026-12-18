@@ -1,0 +1,123 @@
+{
+  "answers": [
+    {
+      "binding": 0,
+      "card_id": "mcp-1",
+      "choice": "Q3 at a glance",
+      "seen": 5
+    }
+  ],
+  "command": {
+    "exit_code": 0,
+    "gen_ai_attributes": [
+      "gen_ai.operation.name",
+      "gen_ai.tool.call.arguments",
+      "gen_ai.tool.call.id",
+      "gen_ai.tool.call.result",
+      "gen_ai.tool.name"
+    ],
+    "import_warnings": [],
+    "not_applicable": [
+      "replay_stable",
+      "retry_idempotent",
+      "retry_conflicting_rejected",
+      "idempotent_start",
+      "duplicate_delivery",
+      "status_consistent"
+    ],
+    "span_count": 4
+  },
+  "ended": "done",
+  "events": [
+    {
+      "args": {
+        "command": "/bin/zsh -lc 'ls -l notes.md && cat notes.md'"
+      },
+      "call_id": "item_1",
+      "name": "shell",
+      "seq": 1,
+      "type": "tool_call"
+    },
+    {
+      "call_id": "item_1",
+      "name": "shell",
+      "output": "ls: notes.md: No such file or directory\n",
+      "seq": 2,
+      "type": "tool_result"
+    },
+    {
+      "args": {
+        "command": "/bin/zsh -lc 'touch notes.md'"
+      },
+      "call_id": "item_2",
+      "name": "shell",
+      "seq": 3,
+      "type": "tool_call"
+    },
+    {
+      "call_id": "item_2",
+      "name": "shell",
+      "output": "",
+      "seq": 4,
+      "type": "tool_result"
+    },
+    {
+      "card_id": "mcp-1",
+      "kind": "question",
+      "options": [],
+      "prompt": "What title should I use for notes.md?",
+      "seq": 5,
+      "type": "card"
+    },
+    {
+      "card_id": "mcp-1",
+      "choice": "Q3 at a glance",
+      "outcome": "answered",
+      "seq": 6,
+      "type": "card_resolved"
+    },
+    {
+      "args": {
+        "command": "/bin/zsh -lc \"printf '# Q3 at a glance\\\\n' > notes.md && cat notes.md\""
+      },
+      "call_id": "item_4",
+      "name": "shell",
+      "seq": 7,
+      "type": "tool_call"
+    },
+    {
+      "call_id": "item_4",
+      "name": "shell",
+      "output": "# Q3 at a glance\n",
+      "seq": 8,
+      "type": "tool_result"
+    },
+    {
+      "seq": 9,
+      "text": "Created [notes.md](notes.md) with the title **Q3 at a glance**.",
+      "type": "final"
+    }
+  ],
+  "exception": null,
+  "findings": [],
+  "fixture_id": "ask-free-text",
+  "health": {},
+  "identity": {},
+  "injections": [],
+  "replay": null,
+  "retries": [],
+  "run_id": null,
+  "state": {
+    "files_deleted": [],
+    "files_sha256": {
+      "notes.md": "b92d16999196b067ad313924abec8befcb62c95420fa451d31ea5bf577518137"
+    },
+    "files_written": [
+      "notes.md"
+    ],
+    "unchanged_at_first_card": false
+  },
+  "status": null,
+  "task": "Write notes.md and ask me what title it should have.",
+  "terminal_flag": null
+}
