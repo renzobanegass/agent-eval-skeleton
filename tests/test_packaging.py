@@ -73,7 +73,7 @@ def test_sdist_and_wheel_carry_fixtures_tests_and_type_marker(tmp_path: Path) ->
         assert demo_files <= set(whl.namelist())
         coding = ROOT / "agent_eval" / "coding_agents"
         assets = [*coding.glob("fixtures/*/*.yaml"), coding / "codex-sample.jsonl"]
-        assert len(assets) == 8
+        assert len(assets) == 17
         for name in ("__init__", "claude_code", "codex", "codex_otel"):
             assert f"agent_eval/coding_agents/{name}.py" in whl.namelist()
         for path in assets:

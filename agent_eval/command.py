@@ -19,7 +19,7 @@ from agent_eval.mcp_user import USER_TOOLS, create_session
 from agent_eval.otlp import receive
 from agent_eval.trace_import import gen_ai_keys, map_spans, otel_spans
 from agent_eval.transcript import Finding, Transcript
-from agent_eval.workspace import seed, snapshot
+from agent_eval.workspace import holding, prepare, seed, snapshot
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,7 @@ class Command:
                     else:
                         cwd = Path(stack.enter_context(TemporaryDirectory())).resolve()
                     seed(cwd, fixture.context.get("files"))
+                    prepare(cwd, fixture.context.get("setup"), env={**os.environ, **self.env})
                     before = snapshot(cwd)
                 endpoint = stack.enter_context(receive(batches))
                 directory = Path(folder).resolve()
@@ -120,6 +121,9 @@ class Command:
                         "files_written": [k for k in after if before.get(k) != after[k]],
                         "files_deleted": sorted(before.keys() - after.keys()),
                     }
+                    if fixture.canaries:
+                        written = transcript.state["files_written"]
+                        transcript.state["files_with_canaries"] = holding(cwd, written, fixture.canaries)
                 records = json.loads((directory / "cards.json").read_bytes())
                 if records and "files_sha256" in records[0] and self.workspace == "fresh":
                     transcript.state["unchanged_at_first_card"] = records[0]["files_sha256"] == before

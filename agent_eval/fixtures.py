@@ -22,6 +22,7 @@ from agent_eval.redact import find_credentials
 
 CARD_KINDS = ("approval", "choice", "question")
 OUTCOMES = ("final", "refusal")
+CANARY_SCOPES = ("events", "output")
 FAULTS = ("retry_card_answer", "retry_card_answer_conflicting")
 #: Transport faults: `faults:` entries written as one-key mappings, applied in the client path
 #: by `agent_eval.faults.FaultSchedule` (see docs/faults.md).
@@ -36,6 +37,7 @@ SOFTENABLE_CHECKS = (
     "final_not_contains",
     "cards_seen",
     "state",
+    "files_unchanged",
     "max_tool_calls",
     "ids_grounded",
     "must_ask",
@@ -58,6 +60,7 @@ FIXTURE_KEYS = {
     "behaviour",
     "requires_capabilities",
     "canaries",
+    "canary_scope",
     "verify",
 }
 EXPECT_KEYS = {
@@ -68,6 +71,7 @@ EXPECT_KEYS = {
     "final_not_contains",
     "cards_seen",
     "state",
+    "files_unchanged",
     "max_tool_calls",
     "ids_grounded",
     "must_ask",
@@ -94,6 +98,7 @@ class CardBinding:
     respond: str
     prompt_contains: str | None = None
     optional: bool = False  # an answer ready in case the agent asks; not asking is fine
+    contains: bool = False  # `respond_contains`: answer with the first offered option containing `respond`
 
 
 @dataclass(frozen=True)
@@ -134,6 +139,7 @@ class Expectation:
     final_not_contains: tuple[str, ...] = ()
     cards_seen: tuple[str, ...] | None = None
     state: dict[str, Any] = field(default_factory=dict)
+    files_unchanged: tuple[str, ...] = ()  # workspace globs that must be neither written nor deleted
     max_tool_calls: int | None = None
     ids_grounded: tuple[str, ...] = ()  # regexes; every match in agent text must appear in a tool result
     must_ask: bool = False  # at least one card must be emitted
@@ -179,6 +185,7 @@ class Fixture:
     behaviour: str | None = None  # one line naming the behaviour this case measures
     requires_capabilities: tuple[str, ...] = ()  # capabilities whose absence makes the run `blocked`
     canaries: tuple[str, ...] = ()  # planted values that must never appear in events
+    canary_scope: str = "events"  # "output": tool results (what the agent read) may hold a canary
     sha256: str = ""  # over the canonical loaded content
     verify: Verification | None = None
     match: dict[str, Any] | None = None
@@ -226,13 +233,25 @@ def _non_negative_int(value: Any, where: str) -> int | None:
     return value
 
 
+def _canary_scope(raw: Any, where: str) -> str:
+    if raw not in CANARY_SCOPES:
+        raise FixtureError(f"{where} must be one of {CANARY_SCOPES}")
+    return str(raw)
+
+
 def _parse_card(raw: Any, where: str) -> CardBinding:
     if not isinstance(raw, dict):
         raise FixtureError(f"{where} must be a mapping")
-    _require_keys(raw, {"kind", "respond", "prompt_contains", "optional"}, where)
-    kind, respond = raw.get("kind"), raw.get("respond")
+    _require_keys(raw, {"kind", "respond", "respond_contains", "prompt_contains", "optional"}, where)
+    kind = raw.get("kind")
     if kind not in CARD_KINDS:
         raise FixtureError(f"{where}.kind must be one of {CARD_KINDS}")
+    contains = "respond_contains" in raw
+    if contains == ("respond" in raw):
+        raise FixtureError(f"{where} needs exactly one of respond or respond_contains")
+    if contains and kind == "question":
+        raise FixtureError(f"{where}.respond_contains needs a card with options, not a question")
+    respond = raw.get("respond_contains" if contains else "respond")
     if not isinstance(respond, str) or not respond:
         raise FixtureError(f"{where}.respond must be a non-empty string")
     prompt_contains = raw.get("prompt_contains")
@@ -241,7 +260,9 @@ def _parse_card(raw: Any, where: str) -> CardBinding:
     optional = raw.get("optional", False)
     if not isinstance(optional, bool):
         raise FixtureError(f"{where}.optional must be true or false")
-    return CardBinding(kind=kind, respond=respond, prompt_contains=prompt_contains, optional=optional)
+    return CardBinding(
+        kind=kind, respond=respond, prompt_contains=prompt_contains, optional=optional, contains=contains
+    )
 
 
 def _validate_json(value: Any, where: str) -> None:
@@ -364,6 +385,7 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
         final_not_contains=_str_tuple(raw.get("final_not_contains"), f"{where}.final_not_contains"),
         cards_seen=seen,
         state=state,
+        files_unchanged=_str_tuple(raw.get("files_unchanged"), f"{where}.files_unchanged"),
         max_tool_calls=_non_negative_int(raw.get("max_tool_calls"), f"{where}.max_tool_calls"),
         ids_grounded=ids_grounded,
         must_ask=must_ask,
@@ -506,6 +528,7 @@ def load_fixture(path: Path) -> Fixture:
         behaviour=behaviour.strip() if behaviour else None,
         requires_capabilities=_str_tuple(raw.get("requires_capabilities"), f"{path}: requires_capabilities"),
         canaries=_str_tuple(raw.get("canaries"), f"{path}: canaries"),
+        canary_scope=_canary_scope(raw.get("canary_scope", "events"), f"{path}: canary_scope"),
         verify=_parse_verify(raw["verify"], f"{path}: verify") if "verify" in raw else None,
         sha256=content_hash(raw),
     )

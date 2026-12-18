@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -241,3 +242,25 @@ def test_suite_refuses_a_fixture_whose_id_changed(tmp_path: Path) -> None:
     (fixtures / "two.yaml").write_text("id: three\ntitle: t\ntask: go\nversion: 3\n")
     with pytest.raises(FixtureError, match="../fixtures/two.yaml: id is 'three', the suite pins 'two'"):
         load_suite_fixtures(out)
+
+
+@pytest.mark.parametrize(
+    ("card", "error"),
+    [
+        ({"kind": "choice", "respond": "a", "respond_contains": "a"}, "exactly one"),
+        ({"kind": "choice"}, "exactly one"),
+        ({"kind": "question", "respond_contains": "a"}, "options"),
+    ],
+)
+def test_respond_contains_is_validated(tmp_path, card, error):
+    path = tmp_path / "case.yaml"
+    path.write_text(json.dumps({"id": "c", "title": "t", "task": "x", "cards": [card]}))
+    with pytest.raises(FixtureError, match=error):
+        load_fixture(path)
+
+
+def test_canary_scope_is_validated(tmp_path):
+    path = tmp_path / "case.yaml"
+    path.write_text(json.dumps({"id": "c", "title": "t", "task": "x", "canary_scope": "reads"}))
+    with pytest.raises(FixtureError, match="canary_scope"):
+        load_fixture(path)

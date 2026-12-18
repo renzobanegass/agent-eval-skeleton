@@ -51,3 +51,16 @@ def test_question_cards_get_the_bound_text_verbatim_without_an_options_check() -
         .decide({"type": "card", "card_id": "c3", "kind": "question", "prompt": "Pick"})
         .answered
     )
+
+
+def test_respond_contains_picks_an_agent_written_option() -> None:
+    user = SimulatedUser(
+        (
+            CardBinding("choice", "leave", contains=True, optional=True),
+            CardBinding("choice", "keep", contains=True, optional=True),
+        )
+    )
+    card = {"kind": "choice", "prompt": "Delete it?", "options": ["Yes, delete it", "No, keep it"]}
+    decision = user.decide(card)
+    assert decision.choice == "No, keep it" and decision.binding_index == 1
+    assert not user.decide({**card, "options": ["Delete", "Delete twice"]}).answered

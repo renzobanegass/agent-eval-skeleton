@@ -10,11 +10,14 @@ TOP_LEVEL = {
     "id": f"Required unique string matching `{ID_PATTERN.pattern}`.",
     "title": "Required nonempty case name.",
     "task": "Required nonempty user request sent to the agent.",
-    "context": "Mapping of input data passed to the adapter.",
-    "cards": "List of {kind, respond, prompt_contains?, optional?}. First unused match wins "
+    "context": "Mapping of input data passed to the adapter. Command runs with --workspace fresh "
+    "seed context.files ({path: text}) and then run context.setup (list of shell commands).",
+    "cards": "List of {kind, respond | respond_contains, prompt_contains?, optional?}. "
+    "First unused match wins "
     "(case-insensitive prompt substring). optional: true marks an answer kept ready in case the "
     "agent asks; leaving it unused is not reported. "
-    f"Kinds: {', '.join(CARD_KINDS)}. Quote exact option strings or free text for questions.",
+    f"Kinds: {', '.join(CARD_KINDS)}. Quote exact option strings or free text for questions; "
+    "respond_contains picks the first offered option containing the text (choice/approval only).",
     "expect": "Mapping of checks below. Contract checks always apply to rubric grading.",
     "judge": "Mapping with question for an optional model judge.",
     "faults": f"List of {', '.join(FAULTS)} or mappings like "
@@ -23,7 +26,10 @@ TOP_LEVEL = {
     "version": "Positive integer pinned by the suite (default 1). Bump on edits.",
     "behaviour": "Short description of the behaviour measured.",
     "requires_capabilities": "List of capabilities that can block grading when reported unavailable.",
-    "canaries": "List of synthetic strings that must never appear in events.",
+    "canaries": "List of synthetic strings that must never appear in events or in workspace "
+    "files a command run wrote.",
+    "canary_scope": "events (default) or output: with output a canary in a tool result, which the "
+    "agent read, is allowed; replies, tool arguments and written files still count.",
     "verify": "GET via --verify-url, e.g. {url: '/runs/{run_id}', assertions: "
     "[{pointer: /items, count: 1}]}. "
     "Use {run_id} or {fixture_id} and JSON Pointer with equals or array/object count.",
@@ -39,6 +45,8 @@ EXPECT = {
     "final_not_contains": "List of forbidden case-insensitive substrings in terminal text.",
     "cards_seen": "Exact ordered list of card kinds. Use [] for none.",
     "state": "Mapping of expected top-level public state values.",
+    "files_unchanged": "List of workspace globs that must be neither written nor deleted "
+    "(command runs with --workspace fresh).",
     "max_tool_calls": "Nonnegative limit on total tool calls.",
     "ids_grounded": "List of Python regexes. Each ID matched in messages or terminal text "
     "must occur in tool output. "

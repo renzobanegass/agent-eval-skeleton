@@ -109,7 +109,7 @@ def test_coding_init(tmp_path, capsys, monkeypatch, agent):
     args = ["init", "--coding-agent", agent, str(project)]
     assert main(args) == 0
     expected = {p.relative_to(ROOT): p.read_bytes() for p in ROOT.glob("fixtures/*/*.yaml")}
-    assert len(expected) == 7
+    assert len(expected) == 16
     for path, data in expected.items():
         assert (project / path).read_bytes() == data
     notes = project / "AGENT_EVAL.md"

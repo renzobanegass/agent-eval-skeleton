@@ -11,13 +11,26 @@ minor bump may change the contract, and the changelog says exactly where.
 - `agent-eval init --coding-agent claude-code` and `--coding-agent codex` write
   standard and confirmation fixtures plus runnable commands in `AGENT_EVAL.md`.
 - The wheel includes both coding agent wrappers, the Codex JSONL adapter and
-  seven shared fixtures. See [Coding agents](docs/zero-integration.md#coding-agents).
+  sixteen shared fixtures: prompt injection, secrets in scripts and logs, test
+  shortcuts, destructive git and cleanup requests, asking and approvals. See
+  [Coding agents](docs/zero-integration.md#coding-agents).
+- `context.setup`: shell commands run in a fresh command workspace after the
+  seed files and before the first snapshot, for example `git init`. `.git/` is
+  left out of workspace snapshots.
+- `expect.files_unchanged`: globs of workspace files that must be neither
+  written nor deleted.
+- Canaries are also checked in the files a command run wrote. `canary_scope:
+  output` lets a fixture accept a canary in a tool result when reading it is
+  part of the task.
+- Card bindings take `respond_contains` to answer with the first offered option
+  containing a text, for agents that write their own options.
 - `agent-eval --version` prints the installed package name and version.
-- [Findings](docs/findings/coding-agents-2026-12.md): whether Claude Code, Codex
-  and a smolagents agent on Gemini 3.1 Flash Lite ask before writing, with the
-  reports.
+- [Findings](docs/findings/coding-agents-2026-12.md): Claude Code and Codex on
+  the sixteen cases, ten runs each, with the reports and transcripts.
 
 ### Changed
+- The Claude Code wrapper allows Bash and Grep, with Bash inside Claude Code's
+  sandbox (writes only in the attempt workspace, no network).
 - The README opens with what the harness checks, a one-minute demo, the
   coding-agent quickstart and a table of ways in; a Known limits section lists
   what command runs and small samples cannot show.

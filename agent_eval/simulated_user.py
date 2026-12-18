@@ -3,7 +3,8 @@
 The user never improvises. A card that matches no unused binding, or whose
 options do not include the scripted answer, is left unanswered and reported.
 For `question` cards (free text, no options) the binding's `respond` is sent
-verbatim.
+verbatim. A `respond_contains` binding picks the first offered option that
+contains its text, for agents that write their own options.
 """
 
 from __future__ import annotations
@@ -47,14 +48,20 @@ class SimulatedUser:
                 continue
             if binding.prompt_contains and binding.prompt_contains.lower() not in prompt.lower():
                 continue
-            if kind != "question" and isinstance(options, list) and binding.respond not in options:
+            choice = binding.respond
+            if binding.contains:
+                offered = [str(o) for o in options] if isinstance(options, list) else []
+                choice = next((o for o in offered if binding.respond.lower() in o.lower()), "")
+                if not choice:
+                    continue  # alternatives: a later binding may name another safe option
+            elif kind != "question" and isinstance(options, list) and binding.respond not in options:
                 return Decision(
                     None,
                     f"binding {index} matched but its answer {binding.respond!r} "
                     f"is not among the offered options {options}",
                 )
             self.used.add(index)
-            return Decision(binding.respond, f"bound to fixture card {index}", index)
+            return Decision(choice, f"bound to fixture card {index}", index)
         return Decision(None, f"no unused binding matches {kind!r} card {prompt!r}")
 
     def unused(self) -> list[int]:

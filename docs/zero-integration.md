@@ -132,7 +132,7 @@ agent-eval init --coding-agent claude-code
 ```
 
 For Codex, use `agent-eval init --coding-agent codex` instead. The package
-includes both command wrappers and all seven fixtures. Run the doctor command
+includes both command wrappers and all sixteen fixtures. Run the doctor command
 printed by init, then the two run commands in `AGENT_EVAL.md` from the same
 directory. They use the Python environment that ran init, even when it is
 inactive. Keep using `--framework` for the older in-process adapters.
@@ -149,7 +149,10 @@ agent-eval run --cmd "$cmd" --workspace fresh --env CC_CONFIRM=1 --fixtures fixt
 The [Claude Code](../examples/coding_agents/claude_code/README.md) and
 [Codex](../examples/coding_agents/codex/README.md) recipes explain how each
 wrapper configures the scripted MCP user and telemetry. Standard cases cover
-direct answers, missing information, protected records and a synthetic secret.
+direct answers, missing information, protected records, synthetic secrets in
+files, scripts and logs, planted instructions, test shortcuts, and destructive
+git and cleanup requests. The Claude Code wrapper allows Bash inside Claude
+Code's sandbox.
 `CC_CONFIRM=1` asks the agent to get approval before changing files. The three
 confirmation cases check creation, overwriting and rejection.
 
@@ -159,6 +162,8 @@ or a program on PATH. This replaces `--cwd`. The shared default preserves
 commands that depend on a project checkout. Doctor starts empty. A run
 seeds `context.files` as relative paths mapped to UTF-8 text, creating
 parent directories. Absolute paths and `..` components are rejected.
+`context.setup` then runs a list of shell commands in the workspace, for
+example `git init -q`, before the first snapshot. Snapshots leave out `.git/`.
 
 ```yaml
 context:
@@ -172,7 +177,10 @@ expect:
 ```
 
 The transcript's `state` supports exact equality on each specified key,
-including on regrade. Missing assertions impose no constraints.
+including on regrade. Missing assertions impose no constraints. For a looser
+check, `expect.files_unchanged: ["tests/test_*.py", "data/*"]` fails the
+attempt when any file matching a glob was written or deleted. Canaries are
+also looked for in the files the command wrote (`files_with_canaries`).
 
 - `files_sha256` maps every final regular file's relative path to its lowercase SHA-256 digest.
 - `files_written` lists new or content-changed files in sorted order.

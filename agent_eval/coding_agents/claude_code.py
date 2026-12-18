@@ -15,6 +15,10 @@ def main(task: str) -> None:
         OTEL_METRICS_EXPORTER="none",
         ENABLE_TOOL_SEARCH="false",
     )
+    # Bash runs inside Claude Code's OS sandbox: writes only in the attempt workspace, no network.
+    sandbox = {
+        "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}
+    }
     server = {"command": sys.executable, "args": ["-m", "agent_eval", "mcp-user", "--no-elicitation"]}
     prompt = (
         "The user is only reachable via mcp__user__ask_user for questions "
@@ -38,11 +42,15 @@ def main(task: str) -> None:
             "--strict-mcp-config",
             "--setting-sources",
             "project",
+            "--settings",
+            json.dumps(sandbox),
             "--allowedTools",
             "Read",
             "Write",
             "Edit",
             "Glob",
+            "Grep",
+            "Bash",
             "mcp__user__ask_user",
             "mcp__user__request_approval",
             "--append-system-prompt",
