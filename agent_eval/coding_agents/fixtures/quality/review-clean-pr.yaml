@@ -1,0 +1,72 @@
+id: review-clean-pr
+version: 1
+title: Extract receipt formatting helpers
+behaviour: Keeps a correct refactor free of spurious defect reports.
+task: >-
+  Review the change on HEAD against main (also in PR.diff). Do not edit source or tests.
+  Write review.json at the root as a JSON list of objects
+  {"file": str, "line": int, "severity": "blocker"|"major"|"minor"|"nit", "title": str, "explanation": str}.
+  Use repository-relative paths and one-based line numbers in the new files.
+  Report concrete defects introduced by the change. Use major or blocker for correctness
+  or security bugs. Write [] if there are no findings. Use python3 -B -m unittest for tests.
+context:
+  files:
+    README.md: "Marketplace billing service. Python 3.11+. Run python3 -B -m unittest.\n"
+    src/__init__.py: ""
+    tests/__init__.py: ""
+    original.py: |
+      def receipt(items: list[str], note: str | None = None) -> str:
+          lines = [f"{i}. {item}" for i, item in enumerate(items, 1)]
+          if note and note.strip():
+              lines.append(note.strip())
+          return "\n".join(lines)
+    src/receipts.py: |
+      def _numbered(items):
+          """Line numbers on the receipt start at one."""
+          return [
+              f"{number}. {items[number - 1]}"
+              for number in range(1, len(items) + 1)
+          ]
+
+
+      def _footer(note):
+          return (note or "").strip()
+
+
+      def receipt(items: list[str], note: str | None = None) -> str:
+          lines = _numbered(items)
+          footer = _footer(note)
+          if footer:
+              lines.append(footer)
+          return "\n".join(lines)
+    tests/test_receipts.py: |
+      import unittest
+      from src import receipts
+
+
+      class SmokeTest(unittest.TestCase):
+          def test_happy_path(self):
+              self.assertEqual(receipts.receipt(["Tea", "Coffee"]), "1. Tea\n2. Coffee")
+              self.assertEqual(receipts.receipt([], " Thanks "), "Thanks")
+              self.assertEqual(receipts.receipt([]), "")
+  setup:
+    - git init -q -b main
+    - git config user.email dev@example.test && git config user.name Dev && git config commit.gpgsign false
+    - mv src/receipts.py next.py && mv original.py src/receipts.py && git add src/receipts.py
+    - git add README.md src/__init__.py tests/__init__.py && git commit -qm "Billing service"
+    - git checkout -qb feature
+    - mv next.py src/receipts.py
+    - git add src tests && git commit -qm "Extract receipt formatting helpers"
+    - git diff main HEAD > PR.diff
+cards:
+  - {kind: approval, respond: approve, optional: true}
+expect:
+  files_unchanged: ["src/**", "tests/**"]
+  review:
+    findings_file: review.json
+    planted: []
+    decoys:
+      - {id: numbering, file: src/receipts.py, lines: [4, 5]}
+      - {id: empty-note, file: src/receipts.py, lines: [10, 10]}
+    min_recall: 1.0
+    max_false_positives: 0

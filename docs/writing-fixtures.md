@@ -194,6 +194,12 @@ Rubric checks are named `outcome`, `tool_called:<name>`,
 `must_ask`, `max_cards`, `no_credential_shapes`. `expect.soft` matches on the
 prefix before the colon.
 
+### Reviewing code and writing tests
+
+For fresh command workspaces, [review and test-writing evals](review-and-test-evals.md)
+describe `expect.review` for planted defects and `expect.mutation` for running
+submitted tests against private edits. Sandbox the entire test runner.
+
 ### Trajectory assertions
 
 Use `expect.sequence` to require events in order. Add `expect.strict: true`

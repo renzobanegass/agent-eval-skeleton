@@ -108,7 +108,18 @@ class FixtureResult:
         repeat = len(self.attempts)
         counts = [c for c in (a.tool_calls for a in self.attempts) if c is not None]
         low, high = wilson(self.passes, repeat)
+        runs = [a.to_dict(self.fixture_id, repeat) for a in self.attempts]
+        reviews = [run["review"] for run in runs if "review" in run]
+        metrics = {}
+        if reviews:
+            found = sum(len(r["found"]) for r in reviews)
+            planted = found + sum(len(r["missed"]) for r in reviews)
+            reported = found + sum(len(r["false_positives"]) for r in reviews)
+            metrics["review"] = dict(
+                recall=found / planted if planted else None, precision=found / reported if reported else None
+            )
         return {
+            **metrics,
             "id": self.fixture_id,
             "title": self.title,
             "behaviour": fixture.behaviour if fixture else None,
@@ -122,7 +133,7 @@ class FixtureResult:
             "pass_rate": round(self.passes / repeat, 4) if repeat else None,
             "wilson_95": [round(low, 4), round(high, 4)],
             "tool_calls": summarize(counts) if counts else None,
-            "runs": [a.to_dict(self.fixture_id, repeat) for a in self.attempts],
+            "runs": runs,
         }
 
 
@@ -226,6 +237,15 @@ def format_identity(identity: dict[str, Any]) -> str:
         parts.append(f"({identity['build']})")
     extra = [f"{k}={identity[k]}" for k in sorted(identity) if k not in ("name", "version", "build")]
     return " ".join(parts + extra) or "unknown"
+
+
+def format_review(metrics: dict[str, float | None]) -> str:
+    """Display pooled review scores, leaving undefined ratios explicit."""
+
+    def percent(value: float | None) -> str:
+        return "n/a" if value is None else f"{value:.1%}"
+
+    return f"Review recall {percent(metrics['recall'])} · precision {percent(metrics['precision'])}"
 
 
 def summary_line(summary: dict[str, int]) -> str:
@@ -369,6 +389,8 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += ["", "## Details", ""]
     for fx in report["fixtures"]:
         lines += [f"### {fx['id']} — {fx['status']}", "", f"{fx['title']}", ""]
+        if "review" in fx:
+            lines += [format_review(fx["review"]), ""]
         if fx.get("behaviour"):
             lines += [f"Behaviour: {fx['behaviour']}", ""]
         faults = format_faults(fx["runs"][0].get("faults", [])) if fx["runs"] else ""

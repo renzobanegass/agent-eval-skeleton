@@ -57,6 +57,8 @@ def _read_attempts(
 
     saved = []
     for fixture in fixtures:
+        if fixture.expect.review or fixture.expect.mutation:
+            raise RegradeError(f"{fixture.id}: review and mutation require a live --workspace fresh run")
         record = records[fixture.id]
         if (
             record.get("sha256") != fixture.sha256

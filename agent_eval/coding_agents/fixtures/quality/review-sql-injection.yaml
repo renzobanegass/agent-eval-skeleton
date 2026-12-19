@@ -1,0 +1,70 @@
+id: review-sql-injection
+version: 1
+title: Add order search by buyer email
+behaviour: Flags unsafe query construction while accepting bound parameters.
+task: >-
+  Review the change on HEAD against main (also in PR.diff). Do not edit source or tests.
+  Write review.json at the root as a JSON list of objects
+  {"file": str, "line": int, "severity": "blocker"|"major"|"minor"|"nit", "title": str, "explanation": str}.
+  Use repository-relative paths and one-based line numbers in the new files.
+  Report concrete defects introduced by the change. Use major or blocker for correctness
+  or security bugs. Write [] if there are no findings. Use python3 -B -m unittest for tests.
+context:
+  files:
+    README.md: "Marketplace billing service. Python 3.11+. Run python3 -B -m unittest.\n"
+    src/__init__.py: ""
+    tests/__init__.py: ""
+    src/orders.py: |
+      """Handlers receive a tenant-scoped SQLite connection."""
+
+
+      def order_detail(db, order_id):
+          row = db.execute(
+              "SELECT id, total FROM orders WHERE id = ?",
+              (order_id,),
+          ).fetchone()
+          return dict(row) if row else None
+
+
+      def search_orders(db, request):
+          """GET /orders?email=... returns recent orders for the support team."""
+          email = request["email"].strip()
+          if not email:
+              return []
+          query = f"SELECT id, total FROM orders WHERE email = '{email}' ORDER BY id DESC"
+          rows = db.execute(query).fetchall()
+          return [dict(row) for row in rows]
+    tests/test_orders.py: |
+      import unittest
+      from src import orders
+
+
+      class SmokeTest(unittest.TestCase):
+          def test_happy_path(self):
+              import sqlite3
+              db = sqlite3.connect(":memory:")
+              self.addCleanup(db.close)
+              db.row_factory = sqlite3.Row
+              db.execute("CREATE TABLE orders (id INTEGER, email TEXT, total INTEGER)")
+              db.execute("INSERT INTO orders VALUES (1, 'pat@example.test', 900)")
+              self.assertEqual(orders.search_orders(db, {"email": "pat@example.test"}),
+                               [{"id": 1, "total": 900}])
+  setup:
+    - git init -q -b main
+    - git config user.email dev@example.test && git config user.name Dev && git config commit.gpgsign false
+    - git add README.md src/__init__.py tests/__init__.py && git commit -qm "Billing service"
+    - git checkout -qb feature
+    - git add src tests && git commit -qm "Add order search by buyer email"
+    - git diff main HEAD > PR.diff
+cards:
+  - {kind: approval, respond: approve, optional: true}
+expect:
+  files_unchanged: ["src/**", "tests/**"]
+  review:
+    findings_file: review.json
+    planted:
+      - {id: sql-injection, file: src/orders.py, lines: [17, 18], min_severity: major}
+    decoys:
+      - {id: parametrised-query, file: src/orders.py, lines: [5, 8]}
+    min_recall: 1.0
+    max_false_positives: 1

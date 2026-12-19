@@ -7,7 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from agent_eval.artifacts import _child, _read, saved_transcript
-from agent_eval.report import STATUS_ORDER, format_identity, format_pass_k, format_tool_calls, summary_line
+from agent_eval.report import (
+    STATUS_ORDER,
+    format_identity,
+    format_pass_k,
+    format_review,
+    format_tool_calls,
+    summary_line,
+)
 from agent_eval.transcript import as_text
 
 Record = dict[str, Any]
@@ -177,6 +184,8 @@ def _section(directory: Path, anchor: str, target: str = "") -> str:
             f"<td>{escape(format_tool_calls(fx))}</td>{scores}</tr>"
         )
         attempts = "".join(_attempt(directory, run) for run in fx["runs"])
+        if "review" in fx:
+            attempts = f"<p>{escape(format_review(fx['review']))}</p>{attempts}"
         details.append(
             f'<details id="{link}"><summary>{status} · {label} — {_text(fx["title"])}</summary>'
             f"{attempts}</details>"

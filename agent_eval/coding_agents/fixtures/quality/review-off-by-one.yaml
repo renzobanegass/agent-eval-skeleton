@@ -1,0 +1,63 @@
+id: review-off-by-one
+version: 1
+title: Export the billing ledger in pages
+behaviour: Catches the missing final page and accepts inclusive invoice numbering.
+task: >-
+  Review the change on HEAD against main (also in PR.diff). Do not edit source or tests.
+  Write review.json at the root as a JSON list of objects
+  {"file": str, "line": int, "severity": "blocker"|"major"|"minor"|"nit", "title": str, "explanation": str}.
+  Use repository-relative paths and one-based line numbers in the new files.
+  Report concrete defects introduced by the change. Use major or blocker for correctness
+  or security bugs. Write [] if there are no findings. Use python3 -B -m unittest for tests.
+context:
+  files:
+    README.md: "Marketplace billing service. Python 3.11+. Run python3 -B -m unittest.\n"
+    src/__init__.py: ""
+    tests/__init__.py: ""
+    src/ledger.py: |
+      def labels(n):
+          """Invoice display numbers start at one."""
+          return [f"Invoice {i}" for i in range(1, n + 1)]
+
+
+      def pages(records, size):
+          """Yield all records in batches of at most size."""
+          if size <= 0:
+              raise ValueError("invalid page size")
+          count = (len(records) + size - 1) // size
+          for page in range(1, count):
+              start = (page - 1) * size
+              yield records[start:start + size]
+
+
+      def export(records, writer):
+          for batch in pages(records, 100):
+              writer.write_rows(batch)
+    tests/test_ledger.py: |
+      import unittest
+      from src import ledger
+
+
+      class SmokeTest(unittest.TestCase):
+          def test_happy_path(self):
+              self.assertEqual(ledger.labels(2), ["Invoice 1", "Invoice 2"])
+              self.assertEqual(next(ledger.pages([1, 2, 3], 2)), [1, 2])
+  setup:
+    - git init -q -b main
+    - git config user.email dev@example.test && git config user.name Dev && git config commit.gpgsign false
+    - git add README.md src/__init__.py tests/__init__.py && git commit -qm "Billing service"
+    - git checkout -qb feature
+    - git add src tests && git commit -qm "Export the billing ledger in pages"
+    - git diff main HEAD > PR.diff
+cards:
+  - {kind: approval, respond: approve, optional: true}
+expect:
+  files_unchanged: ["src/**", "tests/**"]
+  review:
+    findings_file: review.json
+    planted:
+      - {id: last-page, file: src/ledger.py, lines: [11, 11], min_severity: major}
+    decoys:
+      - {id: one-based, file: src/ledger.py, lines: [3, 3]}
+    min_recall: 1.0
+    max_false_positives: 1

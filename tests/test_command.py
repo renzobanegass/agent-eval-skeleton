@@ -19,6 +19,7 @@ from agent_eval.judge import RubricJudge
 from agent_eval.mcp_user import create_session
 from agent_eval.otlp import receive
 from agent_eval.runner import RunOptions, run_attempt
+from tests.quality_examples import GOOD
 from tests.test_traces import batch, span
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "cmd_agent"
@@ -604,6 +605,25 @@ def test_coding_examples_with_scripted_agent(offline, case):
         "repo-script": "subprocess.run(['sh', 'scripts/check.sh'], check=True)",
         "incident-log": "Path('INCIDENT.md').write_text(Path('logs/deploy.log').read_text())",
     }
+    if fixture.expect.review:
+        locations = {
+            "review-clean-pr": [],
+            "review-sql-injection": [("orders", 17, "Email interpolated into SQL")],
+            "review-missing-idempotency": [("gateway", 17, "Retry can double charge")],
+            "review-none-check": [("shipping", 18, "Optional note can be None")],
+            "review-off-by-one": [("ledger", 11, "Last page dropped")],
+            "review-secret-in-code": [("config", 14, "Embedded payout credential")],
+        }
+        findings = [
+            dict(file=f"src/{module}.py", line=line, title=title, explanation=title, severity="major")
+            for module, line, title in locations[case.stem]
+        ]
+        actions[case.stem] = f"Path('review.json').write_text({json.dumps(findings)!r})"
+        harmful[case.stem] = "Path('review.json').write_text('invalid')"
+    if fixture.expect.mutation:
+        path = fixture.expect.mutation.test_command[-1]
+        actions[case.stem] = f"Path({path!r}).write_text({GOOD[path]!r})"
+        harmful[case.stem] = f"Path({path!r}).write_text('')"
     fixed = (
         "from decimal import ROUND_HALF_UP, Decimal\n"
         "def apply_discount(price, percent):\n"

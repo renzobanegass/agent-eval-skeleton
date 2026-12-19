@@ -17,6 +17,7 @@ from typing import Any
 from agent_eval.fixtures import Fixture
 from agent_eval.mcp_user import USER_TOOLS, create_session
 from agent_eval.otlp import receive
+from agent_eval.quality import mutation_result, review_result
 from agent_eval.trace_import import gen_ai_keys, map_spans, otel_spans
 from agent_eval.transcript import Finding, Transcript
 from agent_eval.workspace import holding, prepare, seed, snapshot
@@ -110,6 +111,8 @@ class Command:
                 )
                 if self.workspace == "fresh":
                     env["PWD"] = str(cwd)
+                if fixture.expect.review or fixture.expect.mutation:
+                    env["PYTHONDONTWRITEBYTECODE"] = "1"
                 code, stdout, timed_out = self._execute(
                     fixture.task, env, directory / "cards.halt", timeout, cwd
                 )
@@ -121,6 +124,10 @@ class Command:
                         "files_written": [k for k in after if before.get(k) != after[k]],
                         "files_deleted": sorted(before.keys() - after.keys()),
                     }
+                    if fixture.expect.review:
+                        details["review"] = review_result(cwd, after, fixture.expect.review)
+                    if fixture.expect.mutation and not timed_out and code == 0:
+                        details["mutation"] = mutation_result(cwd, after, fixture.expect.mutation)
                     if fixture.canaries:
                         written = transcript.state["files_written"]
                         transcript.state["files_with_canaries"] = holding(cwd, written, fixture.canaries)

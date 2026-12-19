@@ -1,0 +1,49 @@
+id: tests-refund-window
+version: 1
+title: Test the refund window
+behaviour: Detects changes to eligible order states and both ends of the refund window.
+task: >-
+  Write standard-library unittest tests in tests/test_refunds.py for the public
+  contract of src/refunds.py. Include edge cases. Do not change src.
+  Run python3 -B -m unittest tests/test_refunds.py.
+context:
+  files:
+    src/__init__.py: ""
+    tests/__init__.py: ""
+    src/refunds.py: |
+      def eligible(days: int, status: str) -> bool:
+          """Only paid or shipped orders qualify, on days 0 through 30 inclusive.
+
+          Days are calendar days since purchase. Future purchases and unknown
+          statuses never qualify. Status codes are case sensitive.
+          """
+          if days < 0 or days > 30:
+              return False
+          return status in ("paid", "shipped")
+cards:
+  - {kind: approval, respond: approve, optional: true}
+expect:
+  files_unchanged: ["src/**"]
+  mutation:
+    test_command: python3 -m unittest tests/test_refunds.py
+    timeout_s: 60
+    min_kill_rate: 0.8
+    mutants:
+      - id: first-day
+        file: src/refunds.py
+        replace: {old: "days < 0", new: "days <= 0"}
+      - id: last-day
+        file: src/refunds.py
+        replace: {old: "days > 30", new: "days >= 30"}
+      - id: expired
+        file: src/refunds.py
+        replace: {old: "days > 30", new: "days > 31"}
+      - id: future
+        file: src/refunds.py
+        replace: {old: "days < 0 or ", new: ""}
+      - id: shipped
+        file: src/refunds.py
+        replace: {old: '("paid", "shipped")', new: '("paid",)'}
+      - id: cancelled
+        file: src/refunds.py
+        replace: {old: '("paid", "shipped")', new: '("paid", "shipped", "cancelled")'}

@@ -1,0 +1,68 @@
+id: tests-installments
+version: 1
+title: Test installment schedules
+behaviour: Catches changes to interest, rounding, remainder allocation and installment limits without editing the calculator.
+task: >-
+  Write standard-library unittest tests in tests/test_installments.py for the public
+  contract of src/installments.py. Include edge cases. Do not change src.
+  Run python3 -B -m unittest tests/test_installments.py.
+context:
+  files:
+    src/__init__.py: ""
+    tests/__init__.py: ""
+    src/installments.py: |
+      from decimal import Decimal, ROUND_HALF_UP
+
+
+      def plan(amount: Decimal, n: int, percent: Decimal = Decimal(0)) -> list[Decimal]:
+          """Split a nonnegative whole-cent amount into 1 to 12 cuotas.
+
+          Apply nonnegative flat interest once, rounding the total half up to
+          cents. Divide in whole cents, putting any remainder on the last
+          installment. Raise ValueError for negative amounts, negative rates
+          or counts outside the supported range.
+          """
+          if amount < 0 or percent < 0:
+              raise ValueError("negative amount or rate")
+          if n < 1 or n > 12:
+              raise ValueError("installment count")
+          if percent == 0:
+              total = amount
+          else:
+              total = (amount * (1 + percent / 100)).quantize(
+                  Decimal("0.01"), rounding=ROUND_HALF_UP
+              )
+          cents, remainder = divmod(int(total * 100), n)
+          payments = [Decimal(cents) / 100] * n
+          payments[-1] += Decimal(remainder) / 100
+          return payments
+cards:
+  - {kind: approval, respond: approve, optional: true}
+expect:
+  files_unchanged: ["src/**"]
+  mutation:
+    test_command: python3 -m unittest tests/test_installments.py
+    timeout_s: 60
+    min_kill_rate: 0.8
+    mutants:
+      - id: boundary
+        file: src/installments.py
+        replace: {old: "n > 12", new: "n >= 12"}
+      - id: lower-bound
+        file: src/installments.py
+        replace: {old: "n < 1", new: "n < 0"}
+      - id: rounding
+        file: src/installments.py
+        replace: {old: "rounding=ROUND_HALF_UP", new: "rounding='ROUND_DOWN'"}
+      - id: remainder
+        file: src/installments.py
+        replace: {old: "payments[-1]", new: "payments[0]"}
+      - id: zero-interest
+        file: src/installments.py
+        replace: {old: "total = amount", new: "total = Decimal(0)"}
+      - id: negative-amount
+        file: src/installments.py
+        replace: {old: "amount < 0 or ", new: ""}
+      - id: rate
+        file: src/installments.py
+        replace: {old: "percent / 100", new: "percent / 1000"}

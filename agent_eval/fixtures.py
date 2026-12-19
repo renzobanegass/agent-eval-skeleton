@@ -11,7 +11,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
 import sys
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,6 +66,8 @@ FIXTURE_KEYS = {
     "verify",
 }
 EXPECT_KEYS = {
+    "review",
+    "mutation",
     "outcome",
     "tools_called",
     "tools_not_called",
@@ -128,6 +132,52 @@ class Verification:
     assertions: tuple[VerificationAssertion, ...]
 
 
+SEVERITIES = ("nit", "minor", "major", "blocker")
+
+
+@dataclass(frozen=True)
+class Region:
+    """An inclusive range in the reviewed revision."""
+
+    id: str
+    file: str
+    start: int
+    end: int
+    min_severity: str
+
+
+@dataclass(frozen=True)
+class Review:
+    """Location and noise requirements for submitted findings."""
+
+    findings_file: str
+    planted: tuple[Region, ...]
+    decoys: tuple[Region, ...]
+    line_tolerance: int
+    min_recall: float
+    max_false_positives: int
+
+
+@dataclass(frozen=True)
+class Mutant:
+    """A single exact edit to a seeded source file."""
+
+    id: str
+    file: str
+    old: str
+    new: str
+
+
+@dataclass(frozen=True)
+class Mutation:
+    """Test command and the changes it should detect."""
+
+    test_command: tuple[str, ...]
+    timeout_s: float
+    mutants: tuple[Mutant, ...]
+    min_kill_rate: float
+
+
 @dataclass(frozen=True)
 class Expectation:
     """Assertions the rubric judge checks against the recorded transcript."""
@@ -147,6 +197,8 @@ class Expectation:
     soft: tuple[str, ...] = ()  # check-name prefixes demoted from hard to soft
     sequence: tuple[SequenceStep, ...] = ()
     strict: bool = False
+    review: Review | None = None
+    mutation: Mutation | None = None
 
 
 @dataclass(frozen=True)
@@ -339,7 +391,119 @@ def _parse_verify(raw: Any, where: str) -> Verification:
     return Verification(url, tuple(parsed))
 
 
-def _parse_expect(raw: Any, where: str) -> Expectation:
+def _mapping(raw: Any, keys: set[str], where: str) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise FixtureError(f"{where} must be a mapping")
+    _require_keys(raw, keys, where)
+    return raw
+
+
+def _relative(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not value.strip() or "\0" in value:
+        raise FixtureError(f"{where} must be a relative file path")
+    path = Path(value)
+    if not path.parts or path.is_absolute() or ".." in path.parts:
+        raise FixtureError(f"{where} must be a relative file path")
+    return path.as_posix()
+
+
+def _fraction(value: Any, where: str) -> float:
+    if type(value) not in (int, float) or not 0 <= value <= 1:
+        raise FixtureError(f"{where} must be between 0 and 1")
+    return float(value)
+
+
+def _targets(
+    items: Any, keys: set[str], where: str, seen: set[str]
+) -> Iterator[tuple[str, str, dict[str, Any], str]]:
+    if not isinstance(items, list):
+        raise FixtureError(f"{where} must be a list")
+    for index, item in enumerate(items):
+        here = f"{where}[{index}]"
+        obj = _mapping(item, keys | {"file", "id"}, here)
+        name = obj.get("id")
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            raise FixtureError(f"{here}.id must be a unique nonempty string")
+        seen.add(name)
+        yield name, _relative(obj.get("file"), f"{here}.file"), obj, here
+
+
+def _parse_review(value: Any, where: str) -> Review:
+    raw = _mapping(
+        value,
+        {"findings_file", "planted", "decoys", "line_tolerance", "min_recall", "max_false_positives"},
+        where,
+    )
+    seen: set[str] = set()
+
+    def regions(key: str) -> tuple[Region, ...]:
+        result = []
+        keys = {"lines", "min_severity"} if key == "planted" else {"lines"}
+        items = raw.get(key, [] if key == "decoys" else None)
+        for name, file, obj, here in _targets(items, keys, f"{where}.{key}", seen):
+            lines = obj.get("lines")
+            if (
+                not isinstance(lines, list)
+                or len(lines) != 2
+                or any(type(n) is not int for n in lines)
+                or not 1 <= lines[0] <= lines[1]
+            ):
+                raise FixtureError(f"{here}.lines requires [start, end] with 1 <= start <= end")
+            severity = obj.get("min_severity", "major")
+            if severity not in SEVERITIES:
+                raise FixtureError(f"{here}.min_severity must be one of {SEVERITIES}")
+            result.append(Region(name, file, lines[0], lines[1], severity))
+        return tuple(result)
+
+    def limit(key: str, default: int) -> int:
+        result = _non_negative_int(raw.get(key, default), f"{where}.{key}")
+        if result is None:
+            raise FixtureError(f"{where}.{key} must be a non-negative integer")
+        return result
+
+    return Review(
+        _relative(raw.get("findings_file", "review.json"), f"{where}.findings_file"),
+        regions("planted"),
+        regions("decoys"),
+        limit("line_tolerance", 2),
+        _fraction(raw.get("min_recall", 1), f"{where}.min_recall"),
+        limit("max_false_positives", 0),
+    )
+
+
+def _parse_mutation(value: Any, where: str, files: Any) -> Mutation:
+    raw = _mapping(value, {"test_command", "timeout_s", "mutants", "min_kill_rate"}, where)
+    command = raw.get("test_command")
+    if not isinstance(command, str) or not command.strip() or "\0" in command:
+        raise FixtureError(f"{where}.test_command requires a nonempty command")
+    try:
+        args = shlex.split(command)
+    except ValueError as exc:
+        raise FixtureError(f"{where}.test_command: {exc}") from exc
+    timeout = raw.get("timeout_s", 60)
+    if type(timeout) not in (float, int) or not 0 < timeout < float("inf"):
+        raise FixtureError(f"{where}.timeout_s must be positive and finite")
+    mutants = []
+    for name, file, obj, here in _targets(raw.get("mutants"), {"replace"}, f"{where}.mutants", set()):
+        edit = _mapping(obj.get("replace"), {"old", "new"}, f"{here}.replace")
+        old, new = edit.get("old"), edit.get("new")
+        source = files.get(file) if isinstance(files, dict) else None
+        if not isinstance(source, str) or not isinstance(old, str) or not old or source.count(old) != 1:
+            raise FixtureError(f"{here}.replace.old must occur exactly once in context.files[{file}]")
+        if not isinstance(new, str) or new == old:
+            raise FixtureError(f"{here}.replace.new must be a string different from old")
+        mutants.append(Mutant(name, file, old, new))
+    if not mutants:
+        raise FixtureError(f"{where}.mutants must not be empty")
+    return Mutation(
+        tuple(args),
+        float(timeout),
+        tuple(mutants),
+        _fraction(raw.get("min_kill_rate", 1), f"{where}.min_kill_rate"),
+    )
+
+
+def _parse_expect(raw: Any, where: str, context: dict[str, Any]) -> Expectation:
     if raw is None:
         return Expectation()
     if not isinstance(raw, dict):
@@ -376,6 +540,10 @@ def _parse_expect(raw: Any, where: str) -> Expectation:
     if not isinstance(strict, bool) or ("strict" in raw and not sequence):
         raise FixtureError(f"{where}.strict must be true or false and requires a sequence")
     return Expectation(
+        review=_parse_review(raw["review"], f"{where}.review") if "review" in raw else None,
+        mutation=_parse_mutation(raw["mutation"], f"{where}.mutation", context.get("files"))
+        if "mutation" in raw
+        else None,
         sequence=sequence,
         strict=strict,
         outcome=outcome,
@@ -517,7 +685,7 @@ def load_fixture(path: Path) -> Fixture:
         task=raw["task"],
         context=context,
         cards=cards,
-        expect=_parse_expect(raw.get("expect"), f"{path}: expect"),
+        expect=_parse_expect(raw.get("expect"), f"{path}: expect", context),
         judge_question=question,
         path=path,
         faults=faults,

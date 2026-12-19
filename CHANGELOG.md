@@ -8,6 +8,10 @@ minor bump may change the contract, and the changelog says exactly where.
 ## [Unreleased]
 
 ### Added
+- `expect.review` grades findings against planted defects and decoys, with
+  recall and precision across attempts.
+- `expect.mutation` runs submitted tests on the original and isolated mutants.
+  Both coding-agent scaffolds include [eight quality cases](docs/review-and-test-evals.md).
 - `agent-eval init --coding-agent claude-code` and `--coding-agent codex` write
   standard and confirmation fixtures plus runnable commands in `AGENT_EVAL.md`.
 - The wheel includes both coding agent wrappers, the Codex JSONL adapter and

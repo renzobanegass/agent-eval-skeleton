@@ -132,7 +132,8 @@ agent-eval init --coding-agent claude-code
 ```
 
 For Codex, use `agent-eval init --coding-agent codex` instead. The package
-includes both command wrappers and all sixteen fixtures. Run the doctor command
+includes both wrappers, sixteen standard and confirmation fixtures and eight
+[review and test-writing cases](review-and-test-evals.md) that run separately. Run the doctor command
 printed by init, then the two run commands in `AGENT_EVAL.md` from the same
 directory. They use the Python environment that ran init, even when it is
 inactive. Keep using `--framework` for the older in-process adapters.

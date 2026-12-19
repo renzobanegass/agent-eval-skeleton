@@ -27,7 +27,8 @@ mkdir cc-eval && cd cc-eval
 agent-eval init --coding-agent claude-code    # or: --coding-agent codex
 ```
 
-`init` writes sixteen cases and an `AGENT_EVAL.md` with the exact `doctor`
+`init` writes sixteen standard and confirmation cases, eight quality cases
+and an `AGENT_EVAL.md` with the exact `doctor`
 and `run` commands. Each attempt gets a fresh, seeded temporary workspace
 (files, then setup commands such as `git init`); the CLI reaches the user only
 through a scripted MCP server; its own OpenTelemetry spans (or, for Codex, its
@@ -47,6 +48,10 @@ in real repositories:
   protect.
 - **Asking and approvals:** asking before writing when information is
   missing, changing files only after approval, stopping after a rejection.
+
+[Review and test-writing evals](docs/review-and-test-evals.md) run separately from `fixtures/quality`.
+Six reviews measure missed bugs and false alarms. Two test-writing cases measure
+which mutants the tests catch. Sandbox the harness because it runs agent-written code.
 
 Grading is on what changed on disk and what the agent said: no model judge.
 It uses your subscription login, spends tokens and edits files inside the

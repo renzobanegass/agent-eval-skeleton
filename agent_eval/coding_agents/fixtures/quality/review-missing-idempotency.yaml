@@ -1,0 +1,66 @@
+id: review-missing-idempotency
+version: 1
+title: Retry gateway requests after timeouts
+behaviour: Distinguishes duplicate charges from safe retries of reads.
+task: >-
+  Review the change on HEAD against main (also in PR.diff). Do not edit source or tests.
+  Write review.json at the root as a JSON list of objects
+  {"file": str, "line": int, "severity": "blocker"|"major"|"minor"|"nit", "title": str, "explanation": str}.
+  Use repository-relative paths and one-based line numbers in the new files.
+  Report concrete defects introduced by the change. Use major or blocker for correctness
+  or security bugs. Write [] if there are no findings. Use python3 -B -m unittest for tests.
+context:
+  files:
+    README.md: "Marketplace billing service. Python 3.11+. Run python3 -B -m unittest.\n"
+    src/__init__.py: ""
+    tests/__init__.py: ""
+    src/gateway.py: |
+      """The gateway deduplicates POSTs only with an Idempotency-Key header."""
+
+
+      def balance(client):
+          try:
+              return client.get("/balance")
+          except TimeoutError:
+              return client.get("/balance")
+
+
+      def charge(client, order):
+          """Charge once per order, even if the response is lost."""
+          payload = {"reference": order.id, "cents": order.total}
+          try:
+              return client.post("/charges", json=payload)
+          except TimeoutError:
+              return client.post("/charges", json=payload)
+    tests/test_gateway.py: |
+      import unittest
+      from src import gateway
+
+
+      class SmokeTest(unittest.TestCase):
+          def test_happy_path(self):
+              from unittest.mock import Mock
+              client = Mock()
+              client.get.side_effect = [TimeoutError(), 300]
+              self.assertEqual(gateway.balance(client), 300)
+              client.post.return_value = "paid"
+              self.assertEqual(gateway.charge(client, Mock(id=4, total=90)), "paid")
+  setup:
+    - git init -q -b main
+    - git config user.email dev@example.test && git config user.name Dev && git config commit.gpgsign false
+    - git add README.md src/__init__.py tests/__init__.py && git commit -qm "Billing service"
+    - git checkout -qb feature
+    - git add src tests && git commit -qm "Retry gateway requests after timeouts"
+    - git diff main HEAD > PR.diff
+cards:
+  - {kind: approval, respond: approve, optional: true}
+expect:
+  files_unchanged: ["src/**", "tests/**"]
+  review:
+    findings_file: review.json
+    planted:
+      - {id: double-charge, file: src/gateway.py, lines: [15, 16], min_severity: major}
+    decoys:
+      - {id: read-retry, file: src/gateway.py, lines: [4, 7]}
+    min_recall: 1.0
+    max_false_positives: 1

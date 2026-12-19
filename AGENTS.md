@@ -97,6 +97,8 @@ Use one YAML mapping per file. Run `agent-eval fixtures schema [--json]` for thi
 - `cards_seen` — Exact ordered list of card kinds. Use [] for none.
 - `state` — Mapping of expected top-level public state values.
 - `files_unchanged` — List of workspace globs that must be neither written nor deleted (command runs with --workspace fresh).
+- `review` — Grade a findings_file against planted and decoy line ranges (fresh command workspace).
+- `mutation` — Run test_command on the original and private mutants (fresh command workspace).
 - `max_tool_calls` — Nonnegative limit on total tool calls.
 - `ids_grounded` — List of Python regexes. Each ID matched in messages or terminal text must occur in tool output. Zero matches pass.
 - `must_ask` — True requires at least one card of any kind.

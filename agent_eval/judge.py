@@ -34,7 +34,7 @@ from typing import Any, Protocol
 import requests
 
 from agent_eval.contract import contract_checks
-from agent_eval.fixtures import Fixture
+from agent_eval.fixtures import Fixture, Mutation, Review
 from agent_eval.redact import find_canaries, find_credentials
 from agent_eval.trajectory import sequence_match
 from agent_eval.transcript import TERMINAL_EVENT_TYPES, TRUNCATION_MARK, Transcript, as_text
@@ -138,6 +138,13 @@ class RubricJudge:
             rubric.append(Check(f"state:{key}", got == wanted, f"expected {wanted!r}, got {got!r}"))
         for pattern in expect.files_unchanged:
             rubric.append(_file_unchanged(transcript, pattern))
+        for name, spec in (("review", expect.review), ("mutation", expect.mutation)):
+            if spec is not None:
+                result = (transcript.command or {}).get(name)
+                if result is None:
+                    rubric.append(Check(name, False, "requires a completed --cmd run with --workspace fresh"))
+                else:
+                    rubric.append(Check(name, result["passed"], _quality_detail(spec, result)))
         if expect.ids_grounded:
             rubric.append(_ids_grounded(transcript, expect.ids_grounded))
         if expect.must_ask:
@@ -178,6 +185,24 @@ class RubricJudge:
         ]
         checks.append(credential_check(transcript, fixture.canaries, reads=fixture.canary_scope == "events"))
         return checks
+
+
+def _quality_detail(spec: Review | Mutation, result: dict[str, Any]) -> str:
+    if isinstance(spec, Review):
+        decoys = [name for hit in result["decoy_hits"] for name in hit["ids"]]
+        return (
+            (f"{result['error']}. " if result["error"] else "")
+            + f"Found {result['found']}, missed {result['missed']}, "
+            f"recall {result['recall']:.1%} (minimum {spec.min_recall:.1%}). "
+            f"Decoy hits {decoys}. False positives {len(result['false_positives'])} "
+            f"(maximum {spec.max_false_positives}) {json.dumps(result['false_positives'])}"
+        )
+    if result.get("error"):
+        return str(result["error"])
+    return (
+        f"Kill rate {result['kill_rate']:.1%} (minimum {spec.min_kill_rate:.1%}). "
+        f"Killed {result['killed']}, survived {result['survived']}, timeouts {result['timeouts']}"
+    )
 
 
 def _file_unchanged(transcript: Transcript, pattern: str) -> Check:

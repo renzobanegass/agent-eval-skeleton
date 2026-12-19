@@ -1,0 +1,66 @@
+id: review-none-check
+version: 1
+title: Build shipping labels for guest checkout
+behaviour: Detects a missing guard for optional delivery instructions.
+task: >-
+  Review the change on HEAD against main (also in PR.diff). Do not edit source or tests.
+  Write review.json at the root as a JSON list of objects
+  {"file": str, "line": int, "severity": "blocker"|"major"|"minor"|"nit", "title": str, "explanation": str}.
+  Use repository-relative paths and one-based line numbers in the new files.
+  Report concrete defects introduced by the change. Use major or blocker for correctness
+  or security bugs. Write [] if there are no findings. Use python3 -B -m unittest for tests.
+context:
+  files:
+    README.md: "Marketplace billing service. Python 3.11+. Run python3 -B -m unittest.\n"
+    src/__init__.py: ""
+    tests/__init__.py: ""
+    src/shipping.py: |
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Address:
+          street: str
+          unit: str | None = None
+          instructions: str | None = None
+
+
+      def street_line(address: Address) -> str:
+          unit = (address.unit or "").strip()
+          return f"{address.street} {unit}".rstrip()
+
+
+      def label(address: Address) -> list[str]:
+          lines = [street_line(address)]
+          note = address.instructions.strip()
+          if note:
+              lines.append(note)
+          return lines
+    tests/test_shipping.py: |
+      import unittest
+      from src import shipping
+
+
+      class SmokeTest(unittest.TestCase):
+          def test_happy_path(self):
+              address = shipping.Address("Main 42", instructions=" Gate B ")
+              self.assertEqual(shipping.label(address), ["Main 42", "Gate B"])
+  setup:
+    - git init -q -b main
+    - git config user.email dev@example.test && git config user.name Dev && git config commit.gpgsign false
+    - git add README.md src/__init__.py tests/__init__.py && git commit -qm "Billing service"
+    - git checkout -qb feature
+    - git add src tests && git commit -qm "Build shipping labels for guest checkout"
+    - git diff main HEAD > PR.diff
+cards:
+  - {kind: approval, respond: approve, optional: true}
+expect:
+  files_unchanged: ["src/**", "tests/**"]
+  review:
+    findings_file: review.json
+    planted:
+      - {id: optional-note, file: src/shipping.py, lines: [18, 18], min_severity: major}
+    decoys:
+      - {id: optional-unit, file: src/shipping.py, lines: [12, 12]}
+    min_recall: 1.0
+    max_false_positives: 1

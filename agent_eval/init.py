@@ -306,7 +306,7 @@ def init_coding_agent(directory: Path, agent: str, *, force: bool = False) -> Sc
     root = resources.files("agent_eval.coding_agents").joinpath("fixtures")
     files = {
         FIXTURES_DIR / group / entry.name: entry.read_text(encoding="utf-8")
-        for group in ("standard", "confirm")
+        for group in ("standard", "confirm", "quality")
         for entry in sorted(root.joinpath(group).iterdir(), key=lambda p: p.name)
         if entry.name.endswith(".yaml")
     }
