@@ -23,6 +23,19 @@ from agent_eval.transcript import Finding, Transcript
 from agent_eval.workspace import holding, prepare, seed, snapshot
 
 
+def command_identity(spans: list[tuple[dict[str, Any], dict[str, Any]]], model: Any) -> dict[str, Any]:
+    """Name and version the wrapper exported as resource attributes, plus the model the trace reported."""
+    identity: dict[str, Any] = {}
+    for _, resource in spans:
+        for key in ("name", "version"):
+            value = resource.get(f"agent_eval.agent.{key}")
+            if isinstance(value, str) and value and key not in identity:
+                identity[key] = value
+    if isinstance(model, str) and model:
+        identity["model"] = model
+    return identity
+
+
 @dataclass(frozen=True)
 class Command:
     """A command template. Only explicit shell mode interprets shell syntax."""
@@ -158,6 +171,7 @@ class Command:
                 record["resolution"] = resolution
         trace = map_spans(spans, cards)
         transcript.usage = trace.usage
+        transcript.identity = command_identity(spans, trace.usage.get("model"))
         if records:
             # The scripted user's tools already appear as cards; as tool calls they would count twice.
             user_tools = {tool["name"] for tool in USER_TOOLS}

@@ -2,7 +2,9 @@
 
 import json
 import os
+import re
 import secrets
+import subprocess
 import time
 import urllib.request
 from typing import Any
@@ -40,14 +42,32 @@ def usage_span(raw: dict[str, Any], trace_id: str, *, total: bool = False) -> di
     )
 
 
-def export(service: str, spans: list[dict[str, Any]]) -> None:
-    """Post spans only when the harness supplied a collector."""
+def cli_version(executable: str) -> str | None:
+    """`x.y.z` from `<executable> --version`, or None when the CLI cannot say."""
+    try:
+        out = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"\d+\.\d+\.\d+\S*", out)
+    return match.group(0) if match else None
+
+
+def export(
+    service: str, spans: list[dict[str, Any]], *, name: str | None = None, version: str | None = None
+) -> None:
+    """Post spans only when the harness supplied a collector, naming the agent for the report header."""
     endpoint = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
     if endpoint and spans:
+        resource = [attr("service.name", service)]
+        resource += [
+            attr(key, value)
+            for key, value in (("agent_eval.agent.name", name), ("agent_eval.agent.version", version))
+            if value
+        ]
         body = {
             "resourceSpans": [
                 {
-                    "resource": {"attributes": [attr("service.name", service)]},
+                    "resource": {"attributes": resource},
                     "scopeSpans": [{"scope": {"name": service + "-jsonl-adapter"}, "spans": spans}],
                 }
             ]

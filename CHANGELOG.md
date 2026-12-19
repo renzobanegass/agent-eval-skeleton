@@ -7,6 +7,19 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+## [0.9.2] — 2026-12-19
+
+### Added
+- Reports record the UTC day of the run (`date` in `report.json`, shown in the
+  Markdown and HTML headers). `SOURCE_DATE_EPOCH` pins it.
+- `--cmd` runs fill `identity` from the trace: the Claude Code and Codex
+  wrappers export the CLI name and `--version` as resource attributes
+  (`agent_eval.agent.name`, `agent_eval.agent.version`), and the model comes
+  from the trace. Reports no longer read "unknown · Date not recorded", and
+  `compare` flags a change of CLI version or model like any identity change.
+- A walkthrough video of the reports ([docs/demo-reports.mp4](docs/demo-reports.mp4)),
+  linked from the README.
+
 ## [0.9.1] — 2026-12-19
 
 ### Changed
@@ -723,7 +736,8 @@ minor bump may change the contract, and the changelog says exactly where.
   `publish_invalid`, `duplicate_answer`, `unexpected_card`), seven fixtures
   (three refusals), tests, `.github/workflows/evals.yml`.
 
-[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.7.0...v0.8.0

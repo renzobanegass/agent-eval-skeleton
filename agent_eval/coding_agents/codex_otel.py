@@ -14,7 +14,7 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
-from agent_eval.coding_agents.telemetry import attr, export, usage_span
+from agent_eval.coding_agents.telemetry import attr, cli_version, export, usage_span
 
 
 def translate(lines: Iterable[str]) -> tuple[list[dict[str, Any]], str]:
@@ -94,7 +94,7 @@ def main(argv: list[str]) -> int:
         assert proc.stdout is not None
         spans, final = translate(proc.stdout)
         code = proc.wait()
-    export("codex", spans)
+    export("codex", spans, name="Codex CLI", version=cli_version("codex"))
     print(final)
     return code
 

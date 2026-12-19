@@ -8,7 +8,9 @@ write boundary for redacting transcripts.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -185,6 +187,13 @@ def first_identity(results: list[FixtureResult]) -> dict[str, Any]:
     return {}
 
 
+def report_date() -> str:
+    """UTC day of the run; SOURCE_DATE_EPOCH pins it for reproducible builds and byte-stable tests."""
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    moment = datetime.fromtimestamp(int(epoch), UTC) if epoch else datetime.now(UTC)
+    return moment.date().isoformat()
+
+
 def build_report(
     results: list[FixtureResult],
     agent: str,
@@ -205,6 +214,7 @@ def build_report(
     report: dict[str, Any] = {
         "tool": f"agent-eval-skeleton {__version__}",
         "agent": agent,
+        "date": report_date(),
         "identity": first_identity(ordered),
         "suite": suite,
         "judges": judges,
@@ -351,6 +361,8 @@ def render_markdown(report: dict[str, Any]) -> str:
     header = f"Agent: `{report['agent']}` · Judges: {', '.join(report['judges'])}"
     if report.get("identity"):
         header += f" · Identity: {format_identity(report['identity'])}"
+    if report.get("date"):
+        header += f" · Date: {report['date']}"
     if report.get("suite"):
         header += f" · Suite: {report['suite']['name']} v{report['suite']['version']}"
     if repeat > 1:

@@ -44,6 +44,7 @@ def test_report_records_the_judges_that_ran_in_json_and_in_the_markdown_header()
     assert list(report) == [
         "tool",
         "agent",
+        "date",
         "identity",
         "suite",
         "judges",
@@ -53,10 +54,12 @@ def test_report_records_the_judges_that_ran_in_json_and_in_the_markdown_header()
         "metrics",
     ]
     md = render_markdown(report)
-    assert md.splitlines()[2] == "Agent: `examples.toy_agent:ToyAgent` · Judges: rubric, llm-openai"
+    assert md.splitlines()[2] == (
+        f"Agent: `examples.toy_agent:ToyAgent` · Judges: rubric, llm-openai · Date: {report['date']}"
+    )
     rubric_only = render_markdown(build_report(results, "a", ["rubric"]))
-    assert "Judges: rubric\n" in rubric_only
-    # Nothing in the header or the record depends on the clock: the same inputs give the same bytes.
+    assert "Judges: rubric · Date: " in rubric_only
+    # Only the date depends on the clock, and within a day the same inputs give the same bytes.
     assert json.dumps(report, sort_keys=True) == json.dumps(
         build_report(results, "examples.toy_agent:ToyAgent", ["rubric", "llm-openai"]), sort_keys=True
     )
@@ -237,3 +240,12 @@ def test_write_report_redacts_cleans_stale_transcripts_and_digests_tool_output(t
     assert (
         saved["replay"][1]["output"] == output and saved["events"][2]["text"] == "the key is [REDACTED:aws]"
     )
+
+
+def test_report_date_honours_source_date_epoch(monkeypatch) -> None:
+    from agent_eval.report import report_date
+
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1797638400")
+    assert report_date() == "2026-12-19"
+    monkeypatch.delenv("SOURCE_DATE_EPOCH")
+    assert len(report_date()) == 10

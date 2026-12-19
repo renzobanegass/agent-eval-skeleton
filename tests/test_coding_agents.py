@@ -30,8 +30,8 @@ def test_codex_sample_and_export(monkeypatch, capsys):
     endpoint = "http://127.0.0.1:1234/v1/traces"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", endpoint)
     assert codex_otel.main(["task"]) == 17
-    assert popen.call_args.args[0] == ["codex", "exec", "--json", "task"]
-    assert popen.call_args.kwargs["stdin"] == subprocess.DEVNULL
+    assert popen.call_args_list[0].args[0] == ["codex", "exec", "--json", "task"]
+    assert popen.call_args_list[0].kwargs["stdin"] == subprocess.DEVNULL
     request = post.call_args.args[0]
     assert request.full_url == endpoint
     spans = list(otel_spans([json.loads(request.data)]))
@@ -174,3 +174,42 @@ def test_coding_init_default_directory(monkeypatch, tmp_path, capsys):
     assert doctor in notes and " doctor " in doctor
     assert "sandbox" in notes and "test account" in notes and "tokens" in notes
     assert "--ignore-user-config" in notes and "default_tools_approval_mode" in notes
+
+
+def test_command_identity_reads_wrapper_resource_and_model():
+    from agent_eval.command import command_identity
+
+    spans = [({}, {}), ({}, {"agent_eval.agent.name": "Claude Code", "agent_eval.agent.version": "2.1.308"})]
+    assert command_identity(spans, "claude-sonnet-5-5") == {
+        "name": "Claude Code",
+        "version": "2.1.308",
+        "model": "claude-sonnet-5-5",
+    }
+    assert command_identity([], None) == {}
+
+
+def test_cli_version_parses_and_tolerates_missing_cli(monkeypatch):
+    from agent_eval.coding_agents import telemetry
+
+    monkeypatch.setattr(
+        subprocess, "run", MagicMock(return_value=MagicMock(stdout="2.1.308 (Claude Code)\n"))
+    )
+    assert telemetry.cli_version("claude") == "2.1.308"
+    monkeypatch.setattr(subprocess, "run", MagicMock(return_value=MagicMock(stdout="codex-cli 0.167.2\n")))
+    assert telemetry.cli_version("codex") == "0.167.2"
+    monkeypatch.setattr(subprocess, "run", MagicMock(side_effect=FileNotFoundError))
+    assert telemetry.cli_version("missing") is None
+
+
+def test_export_names_the_agent_in_resource_attributes(monkeypatch):
+    from agent_eval.coding_agents import telemetry
+
+    post = MagicMock()
+    monkeypatch.setattr("urllib.request.urlopen", post)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://127.0.0.1:1/v1/traces")
+    span = telemetry.usage_span({"input_tokens": 3}, "0" * 32)
+    telemetry.export("codex", [span], name="Codex CLI", version="0.167.2")
+    ((_, resource),) = list(otel_spans([json.loads(post.call_args.args[0].data)]))
+    assert (
+        resource["agent_eval.agent.name"] == "Codex CLI" and resource["agent_eval.agent.version"] == "0.167.2"
+    )

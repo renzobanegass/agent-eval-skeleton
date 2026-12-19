@@ -1,4 +1,5 @@
 import json
+import re
 from contextlib import nullcontext
 from html import escape
 from html.parser import HTMLParser
@@ -36,7 +37,7 @@ def test_run_and_regrade_from_saved_files(tmp_path):
         == 1
     )
     page = (source / "report.html").read_text()
-    assert "demo-agent 0.1" in page and "Date not recorded" in page
+    assert "demo-agent 0.1" in page and re.search(r"\d{4}-\d{2}-\d{2}", page)
     assert "1 pass, 0 partial, 1 fail" in page
     assert page.index("<th>pass^1") < page.index("<th>pass^2")
     assert "<td>1/1/1</td>" in page and "Attempt 2" in page

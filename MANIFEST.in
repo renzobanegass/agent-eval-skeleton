@@ -5,7 +5,7 @@ graft tests
 graft examples
 graft docs
 graft agent_eval/templates
-exclude docs/demo.gif docs/demo.tape docs/demo-coding-agents.gif docs/demo-coding-agents.tape
+exclude docs/demo.gif docs/demo.tape docs/demo-coding-agents.gif docs/demo-coding-agents.tape docs/demo-reports.mp4
 include action.yml CHANGELOG.md CONTRIBUTING.md SECURITY.md
 global-exclude __pycache__ *.py[cod]
 include AGENTS.md skills/agent-eval/SKILL.md scripts/dogfood_coding_agent.sh

@@ -215,11 +215,13 @@ exist to show that the contract is reachable from a product nobody wrote for
 it, and the committed findings (`docs/findings/cli-agents-2026-12.md`) are the
 first public results of the suite against agents people actually use.
 
-## Why the report has no timestamps
+## Why the report has a date and no timestamps
 
-Reports keep fixture ordering stable and omit absolute clock times. Live
-attempts record elapsed seconds, which vary between runs. Re-rendering the
-same measurements is reproducible. By default `compare` ignores performance
+Reports keep fixture ordering stable and omit absolute clock times. The one
+exception is the UTC day of the run, so a report shared on its own says when it
+was recorded; `SOURCE_DATE_EPOCH` pins it for reproducible builds and tests.
+Live attempts record elapsed seconds, which vary between runs. Re-rendering
+the same measurements is reproducible. By default `compare` ignores performance
 changes when deciding the exit status. See [Cost and latency](cost-and-latency.md).
 
 ## What was deliberately left out

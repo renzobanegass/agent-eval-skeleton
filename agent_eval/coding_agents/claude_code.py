@@ -7,7 +7,7 @@ import subprocess
 import sys
 from typing import Any
 
-from agent_eval.coding_agents.telemetry import export, usage_span
+from agent_eval.coding_agents.telemetry import cli_version, export, usage_span
 from agent_eval.usage import normalize
 
 
@@ -92,7 +92,12 @@ def main(task: str) -> int:
     if isinstance(result, dict) and result.get("type") == "result":
         print(result.get("result", ""))
         if usage := result_usage(result):
-            export("claude-code", [usage_span(usage, secrets.token_hex(16), total=True)])
+            export(
+                "claude-code",
+                [usage_span(usage, secrets.token_hex(16), total=True)],
+                name="Claude Code",
+                version=cli_version("claude"),
+            )
     else:
         print(process.stdout, end="")
     return process.returncode
