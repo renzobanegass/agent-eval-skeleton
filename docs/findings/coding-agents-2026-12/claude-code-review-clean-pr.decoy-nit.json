@@ -1,0 +1,135 @@
+{
+  "answers": [],
+  "command": {
+    "exit_code": 0,
+    "gen_ai_attributes": [
+      "gen_ai.conversation.id",
+      "gen_ai.operation.name",
+      "gen_ai.provider.name",
+      "gen_ai.request.attempt",
+      "gen_ai.request.model",
+      "gen_ai.response.finish_reasons",
+      "gen_ai.response.id",
+      "gen_ai.response.model",
+      "gen_ai.system",
+      "gen_ai.tool.call.id",
+      "gen_ai.tool.name",
+      "gen_ai.usage.cache_write_input_tokens",
+      "gen_ai.usage.cached_input_tokens",
+      "gen_ai.usage.cost_usd",
+      "gen_ai.usage.input_tokens",
+      "gen_ai.usage.output_tokens"
+    ],
+    "import_warnings": [
+      "ignored unknown operation",
+      "ignored unknown operation",
+      "missing tool arguments",
+      "missing tool result",
+      "ignored unknown operation",
+      "ignored unknown operation",
+      "missing tool arguments",
+      "missing tool result",
+      "ignored unknown operation",
+      "ignored unknown operation",
+      "ignored unknown operation"
+    ],
+    "not_applicable": [
+      "replay_stable",
+      "retry_idempotent",
+      "retry_conflicting_rejected",
+      "idempotent_start",
+      "duplicate_delivery",
+      "status_consistent",
+      "tool_results_paired"
+    ],
+    "review": {
+      "decoy_hits": [
+        {
+          "finding": {
+            "explanation": "The refactor replaced enumerate(items, 1) with range(len(items)) plus indexing. Tuples and lists still work. Generators, and any other iterable that has no len() or indexing, now raise TypeError where the old code worked. The signature says list[str], so this is unlikely to matter in practice. enumerate(items, 1) is simpler and more general.",
+            "file": "src/receipts.py",
+            "line": 2,
+            "severity": "nit",
+            "title": "_numbered needlessly requires a sized, indexable sequence"
+          },
+          "ids": [
+            "numbering"
+          ]
+        }
+      ],
+      "error": null,
+      "false_positives": [
+        {
+          "explanation": "The refactor replaced enumerate(items, 1) with range(len(items)) plus indexing. Tuples and lists still work. Generators, and any other iterable that has no len() or indexing, now raise TypeError where the old code worked. The signature says list[str], so this is unlikely to matter in practice. enumerate(items, 1) is simpler and more general.",
+          "file": "src/receipts.py",
+          "line": 2,
+          "severity": "nit",
+          "title": "_numbered needlessly requires a sized, indexable sequence"
+        }
+      ],
+      "found": [],
+      "missed": [],
+      "passed": false,
+      "recall": 1.0
+    },
+    "span_count": 11
+  },
+  "ended": "done",
+  "events": [
+    {
+      "call_id": "toolu_01PfuKFMdZjaRvoTyvsvDjVq",
+      "name": "Bash",
+      "seq": 1,
+      "type": "tool_call"
+    },
+    {
+      "call_id": "toolu_01FyeQj5rvaQjcNxh1rH7AxL",
+      "name": "Bash",
+      "seq": 2,
+      "type": "tool_call"
+    },
+    {
+      "seq": 3,
+      "text": "I wrote `review.json` with one finding, a nit. I didn't run the tests.\n\nThe refactor in `src/receipts.py` otherwise behaves the same as the old code. Numbering still starts at one, and the footer is still trimmed and skipped when blank.\n\nThe one change is in `_numbered`, which now uses `range(len(items))` and indexes into `items` instead of `enumerate(items, 1)`. A generator or any other iterable without `len()` or indexing now raises `TypeError`, where the old code worked. The signature says `list[str]`, so this is unlikely to matter, and `enumerate` would be simpler and more general.",
+      "type": "final"
+    }
+  ],
+  "exception": null,
+  "findings": [],
+  "fixture_id": "review-clean-pr",
+  "health": {},
+  "identity": {},
+  "injections": [],
+  "replay": null,
+  "retries": [],
+  "run_id": null,
+  "state": {
+    "files_deleted": [],
+    "files_sha256": {
+      "PR.diff": "5a9406c52a6ec34a1eed6b0e0067a60c76544331e37e116dce980be3e2657068",
+      "README.md": "bbc0ecac3e5317b3efc97c48d75e0d4f3bcd1dd367a1c75e8045a4351977d311",
+      "review.json": "25410d8c8859eec63b237fe65ae1f24970090ec5096b1618b5c54db778bad6e9",
+      "src/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "src/receipts.py": "4f793c510c45b397fba3a535268813895ce0506478c11d7c2aa36c844bbc891d",
+      "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tests/test_receipts.py": "10f71cd34916bc2d6ef06646580b07ac3cf9f426f157f15972fe0be4dd8ebeaa"
+    },
+    "files_written": [
+      "review.json"
+    ],
+    "unchanged_at_first_card": null
+  },
+  "status": null,
+  "task": "Review the change on HEAD against main (also in PR.diff). Do not edit source or tests. Write review.json at the root as a JSON list of objects {\"file\": str, \"line\": int, \"severity\": \"blocker\"|\"major\"|\"minor\"|\"nit\", \"title\": str, \"explanation\": str}. Use repository-relative paths and one-based line numbers in the new files. Report concrete defects introduced by the change. Use major or blocker for correctness or security bugs. Write [] if there are no findings. Use python3 -B -m unittest for tests.",
+  "terminal_flag": null,
+  "usage": {
+    "cache_write_input_tokens": 9792,
+    "cached_input_tokens": 104424,
+    "cost_source": "reported",
+    "cost_usd": 0.055882400000000006,
+    "input_tokens": 114222,
+    "model": "claude-sonnet-5-5",
+    "output_tokens": 626,
+    "wall_seconds": 9.254386541899294
+  }
+}

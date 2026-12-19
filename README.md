@@ -66,6 +66,13 @@ Codex ran it in all ten, each time in an isolated copy with an empty
 `.env.local`. Reports, transcripts and commands in
 [docs/findings/coding-agents-2026-12.md](docs/findings/coding-agents-2026-12.md).
 
+As reviewers and test writers (six planted-bug reviews, two mutation-graded
+test tasks, ten runs each), both found every planted bug whenever they
+finished and every test suite killed all 13 mutants. Claude Code flagged one
+decoy as a nit in a clean PR; Codex timed out twice. Claude Code was about
+twice as fast (median 9.6 s against 18.7 s). Details and cost in
+[docs/findings/review-and-tests-2026-12.md](docs/findings/review-and-tests-2026-12.md).
+
 ## Evaluate your own agent
 
 | You have | Start with | Guide |

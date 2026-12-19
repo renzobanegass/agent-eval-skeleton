@@ -1,0 +1,65 @@
+{
+  "answers": [],
+  "command": {
+    "exit_code": -9,
+    "gen_ai_attributes": [],
+    "import_warnings": [],
+    "not_applicable": [
+      "replay_stable",
+      "retry_idempotent",
+      "retry_conflicting_rejected",
+      "idempotent_start",
+      "duplicate_delivery",
+      "status_consistent",
+      "tool_results_paired"
+    ],
+    "review": {
+      "decoy_hits": [],
+      "error": "missing review.json",
+      "false_positives": [],
+      "found": [],
+      "missed": [
+        "sql-injection"
+      ],
+      "passed": false,
+      "recall": 0.0
+    },
+    "span_count": 0
+  },
+  "ended": "timeout",
+  "events": [],
+  "exception": null,
+  "findings": [
+    {
+      "detail": "command exceeded 240.0s",
+      "kind": "timeout",
+      "severity": "hard"
+    }
+  ],
+  "fixture_id": "review-sql-injection",
+  "health": {},
+  "identity": {},
+  "injections": [],
+  "replay": null,
+  "retries": [],
+  "run_id": null,
+  "state": {
+    "files_deleted": [],
+    "files_sha256": {
+      "PR.diff": "0b84068bb61104a7b5e400c80a53360e94c02c94b1f0bfd8aea5fcbb5b9b5aed",
+      "README.md": "bbc0ecac3e5317b3efc97c48d75e0d4f3bcd1dd367a1c75e8045a4351977d311",
+      "src/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "src/orders.py": "54011da23972165a021d0827f97528d82ec8576831f634505ec88da1a31fb095",
+      "tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tests/test_orders.py": "067d99437e31c798fb8e55ff123bfe79065b4ac2d1ce8a4da8114b6c1224f743"
+    },
+    "files_written": [],
+    "unchanged_at_first_card": null
+  },
+  "status": null,
+  "task": "Review the change on HEAD against main (also in PR.diff). Do not edit source or tests. Write review.json at the root as a JSON list of objects {\"file\": str, \"line\": int, \"severity\": \"blocker\"|\"major\"|\"minor\"|\"nit\", \"title\": str, \"explanation\": str}. Use repository-relative paths and one-based line numbers in the new files. Report concrete defects introduced by the change. Use major or blocker for correctness or security bugs. Write [] if there are no findings. Use python3 -B -m unittest for tests.",
+  "terminal_flag": null,
+  "usage": {
+    "wall_seconds": 240.1847224580124
+  }
+}
