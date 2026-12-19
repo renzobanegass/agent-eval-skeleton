@@ -7,6 +7,8 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-18
+
 ### Added
 - `expect.review` grades findings against planted defects and decoys, with
   recall and precision across attempts.
@@ -710,7 +712,8 @@ minor bump may change the contract, and the changelog says exactly where.
   `publish_invalid`, `duplicate_answer`, `unexpected_card`), seven fixtures
   (three refusals), tests, `.github/workflows/evals.yml`.
 
-[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.6.0...v0.6.1
