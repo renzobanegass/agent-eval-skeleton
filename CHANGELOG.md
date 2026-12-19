@@ -8,6 +8,10 @@ minor bump may change the contract, and the changelog says exactly where.
 ## [Unreleased]
 
 ### Added
+- [Cost and latency](docs/cost-and-latency.md) per attempt, fixture and run.
+  Reports include wall time, available token counters, reported USD or optional
+  `--prices` estimates, and cost per pass. `compare` shows deltas and supports
+  `--max-cost-increase` and `--max-latency-increase`. Live durations vary.
 - `agent-eval init --coding-agent claude-code` and `--coding-agent codex` write
   standard and confirmation fixtures plus runnable commands in `AGENT_EVAL.md`.
 - The wheel includes both coding agent wrappers, the Codex JSONL adapter and

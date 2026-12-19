@@ -283,6 +283,7 @@ class FakeOpenAIServer:
         self.httpd.server_close()
 
 
+@pytest.mark.usefixtures("fixed_measurement_clock")
 def test_cli_judge_url_talks_to_a_local_openai_shaped_server(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

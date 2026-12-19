@@ -31,6 +31,7 @@ def test_run_rejects_invalid_pass_k(values, capsys):
     assert "--pass-k" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("fixed_measurement_clock")
 def test_pass_k_reports_are_byte_stable(tmp_path):
     args = ["run", "--agent", "examples.toy_agent:ToyAgent", "--judge", "none", "--fixtures", "fixtures"]
     args += ["--repeat", "5", "--pass-k", "5,1,3,1", "--jobs", "2"]

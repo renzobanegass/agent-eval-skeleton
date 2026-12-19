@@ -16,6 +16,7 @@ from agent_eval.report import FixtureResult, build_report
 from agent_eval.runner import grade_attempt
 from agent_eval.trace_import import attribute_hash
 from agent_eval.transcript import Transcript
+from agent_eval.usage import Prices, aggregate
 
 
 class _TraceRubric(RubricJudge):
@@ -65,7 +66,7 @@ def _offline_case(policy: Fixture, key: str) -> tuple[Fixture, list[str]]:
 
 
 def grade_traces(
-    directory: Path, fixtures: list[Fixture], judges: list[Judge]
+    directory: Path, fixtures: list[Fixture], judges: list[Judge], prices: Prices | None = None
 ) -> tuple[dict[str, Any], list[FixtureResult], list[Fixture]]:
     """Produce one standard, single-attempt report row per matching policy and trace."""
     manifest = json.loads((directory / "import.json").read_bytes())
@@ -75,6 +76,7 @@ def grade_traces(
     cases = []
     results = []
     metadata = {}
+    trace_keys = {}
     unmatched = []
     for record in manifest["traces"]:
         key = record["key"]
@@ -92,6 +94,7 @@ def grade_traces(
             rubric = _TraceRubric(record["credential_error"], policy.canaries)
             attempt = grade_attempt(replace(case, canaries=canaries), evidence, [rubric, *judges[1:]], 1)
             results.append(FixtureResult(case.id, case.title, attempts=[attempt]))
+            trace_keys[case.id] = key
             metadata[case.id] = {
                 "policy_id": policy.id,
                 "trace_id": record["trace_id"],
@@ -106,9 +109,18 @@ def grade_traces(
         [j.name for j in judges],
         1,
         fixtures=cases,
+        prices=prices,
         trial_config={"judges": [judge_configuration(j) for j in judges]},
     )
     report.update(source="traces", input_sha256=manifest["input_sha256"], unmatched=unmatched)
+    # A trace may match several policies. Charge it once, counting it as
+    # passing only if it passed every policy applied to it.
+    unique: dict[str, dict[str, Any]] = {}
     for row in report["fixtures"]:
-        row["runs"][0].update(metadata[row["id"]])
+        run = row["runs"][0]
+        run.update(metadata[row["id"]])
+        key = trace_keys[row["id"]]
+        if key not in unique or run["status"] != "pass":
+            unique[key] = run
+    report["metrics"] = aggregate(list(unique.values()))
     return report, results, [replace(case, canaries=canaries) for case in cases]

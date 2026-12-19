@@ -158,6 +158,8 @@ GET /runs/r-7f3a
 ```json
 {"status": "completed",
  "terminal": true,
+ "usage": {"model": "example-model-2026-01", "input_tokens": 120, "cached_input_tokens": 30,
+           "output_tokens": 20, "reasoning_tokens": 5, "cost_usd": 0.001},
  "state": {"published_count": 1, "last_report": "rpt-2024-Q3", "last_audience": "internal"},
  "identity": {"name": "report-assistant", "version": "1.4.2", "build": "git:9c1e0d7",
               "prompt_sha256": "3b1f...e9", "model": "example-model-2026-01"}}
@@ -168,7 +170,15 @@ GET /runs/r-7f3a
 | `status` | string | yes | one of the closed enum below |
 | `terminal` | boolean | yes | `true` iff `status` is `completed`, `refused`, `failed` or `cancelled`. The harness tolerates its absence (v0.2 agents) but checks it when present |
 | `state` | object | yes (may be `{}`) | the agent's public side-effect summary: counts, last ids. `expect.state` in a fixture is compared key by key against it |
+| `usage` | object | no | attempt totals for reporting and optional pricing |
 | `identity` | object | no | who answered: any of `name`, `version`, `build`, `prompt_sha256`, `model`, all strings |
+
+All `usage` fields are optional. Use nonnegative integer token totals for the
+whole attempt and a nonnegative USD amount when available. Input includes
+cached reads and cache writes (`cache_write_input_tokens`). Output includes
+reasoning. Omit unknown counters. The harness also accepts `state.usage`
+when top-level `usage` is absent and uses `identity.model` as a fallback.
+See [Cost and latency](cost-and-latency.md) for pricing and aggregation.
 
 Status enum (closed; anything else is a `status_consistent` violation):
 
@@ -310,7 +320,7 @@ agent raises (`agent_exception`, with the type, message and last three frames).
 | `409` | raise `CardNotPending` |
 | `422` | raise `InvalidChoice` (subclass of `AgentError`) |
 | `404` on a card | raise `CardNotFound` |
-| `GET /runs/{id}` | `AgentRun.state() -> {"status", "state", "terminal", "identity"?}` |
+| `GET /runs/{id}` | `AgentRun.state() -> {"status", "state", "terminal", "identity"?, "usage"?}` |
 | `GET /health` | `Agent.health() -> dict` (optional; detected with `hasattr`) |
 | transport failure, `5xx` | `AgentError` |
 

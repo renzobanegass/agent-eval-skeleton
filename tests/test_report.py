@@ -41,7 +41,17 @@ def test_report_records_the_judges_that_ran_in_json_and_in_the_markdown_header()
     results = [FixtureResult("a", "A", attempts=[attempt(1, "pass", tool_calls=1)])]
     report = build_report(results, "examples.toy_agent:ToyAgent", ["rubric", "llm-openai"])
     assert report["judges"] == ["rubric", "llm-openai"]
-    assert list(report) == ["tool", "agent", "identity", "suite", "judges", "repeat", "summary", "fixtures"]
+    assert list(report) == [
+        "tool",
+        "agent",
+        "identity",
+        "suite",
+        "judges",
+        "repeat",
+        "summary",
+        "fixtures",
+        "metrics",
+    ]
     md = render_markdown(report)
     assert md.splitlines()[2] == "Agent: `examples.toy_agent:ToyAgent` · Judges: rubric, llm-openai"
     rubric_only = render_markdown(build_report(results, "a", ["rubric"]))

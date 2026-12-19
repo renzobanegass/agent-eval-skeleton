@@ -44,6 +44,7 @@ def endpoints(monkeypatch):
             server.server_close()
 
 
+@pytest.mark.usefixtures("fixed_measurement_clock")
 def test_matrix_runs_authenticated_endpoints_and_is_byte_stable(tmp_path, endpoints):
     targets, tokens = endpoints
     fixtures = tmp_path / "fixtures"

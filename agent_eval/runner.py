@@ -40,6 +40,7 @@ from contextvars import copy_context
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Thread
+from time import perf_counter
 from typing import Any, TypeVar
 
 from agent_eval.command import Command
@@ -58,6 +59,7 @@ from agent_eval.protocol import (
 from agent_eval.report import ERROR_FINDINGS, AttemptResult, FixtureResult, decide_status, finding_severity
 from agent_eval.simulated_user import SimulatedUser
 from agent_eval.transcript import Finding, Transcript
+from agent_eval.usage import normalize
 from agent_eval.verification import verify_effect
 
 RETRY_FAULT = "retry_card_answer"
@@ -282,10 +284,13 @@ def _record_state(run: AgentRun, transcript: Transcript) -> None:
     state = final.get("state", {})
     if not isinstance(state, dict):
         raise ContractViolation(f"state() returned {type(state).__name__} for 'state' instead of an object")
+    transcript.usage.update(normalize(final.get("usage", state.get("usage"))))
     transcript.status = status
     transcript.state = state
     identity = final.get("identity")
     transcript.identity = identity if isinstance(identity, dict) else {}
+    if "model" not in transcript.usage:
+        transcript.usage.update(normalize({"model": transcript.identity.get("model")}))
     terminal = final.get("terminal")
     transcript.terminal_flag = terminal if isinstance(terminal, bool) else None
 
@@ -354,6 +359,7 @@ def _resolved_twice(transcript: Transcript) -> None:
 
 def _drive(agent: Agent, fixture: Fixture, options: RunOptions, transcript: Transcript) -> None:
     user = SimulatedUser(fixture.cards)
+    start_time = perf_counter()
     deadline = _Deadline(options.timeout)
     started: AgentRun | None = None
     run: AgentRun | None = None
@@ -369,6 +375,8 @@ def _drive(agent: Agent, fixture: Fixture, options: RunOptions, transcript: Tran
         planned: list[tuple[str, str, str]] = []  # retries to inject once the agent is quiet
         while True:
             fresh, done, seen = _poll(run, transcript, seen)
+            if fresh and "first_event_seconds" not in transcript.usage:
+                transcript.usage["first_event_seconds"] = perf_counter() - start_time
             # One card per poll: the agent must block on it, so a second card (or any event after it)
             # in the same batch is a contract violation that single_pending_card reports.
             cards = [e for e in fresh if e["type"] == "card"]
@@ -460,11 +468,13 @@ def run_attempt(
     agent: Agent | Command, fixture: Fixture, judges: list[Judge], options: RunOptions, attempt: int = 1
 ) -> AttemptResult:
     """Record one run, check its external effect, and judge it; `error` attempts are not judged."""
+    start_time = perf_counter()
     transcript = (
         agent.record(fixture, options.timeout)
         if isinstance(agent, Command)
         else record_run(agent, fixture, options)
     )
+    transcript.usage["wall_seconds"] = perf_counter() - start_time
     verification = (
         verify_effect(fixture.verify, transcript, options.verify_url, options.timeout)
         if fixture.verify

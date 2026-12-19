@@ -6,6 +6,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from agent_eval import usage
 from agent_eval.artifacts import _child, _read, saved_transcript
 from agent_eval.report import STATUS_ORDER, format_identity, format_pass_k, format_tool_calls, summary_line
 from agent_eval.transcript import as_text
@@ -119,6 +120,7 @@ def _attempt(directory: Path, run: Record) -> str:
     issues = "".join(f"<li>{finding}</li>" for finding in findings)
     return (
         f"<h3>Attempt {_text(run['attempt'])} · {_badge(run['status'])}</h3>"
+        + f"<p>{escape(usage.detail(run))}</p>"
         + ("<h4>Findings</h4><ul>" + issues + "</ul>" if issues else "<p>No findings.</p>")
         + "<h4>Transcript</h4>"
         + _timeline(directory, run["transcript"])
@@ -149,14 +151,17 @@ def _section(directory: Path, anchor: str, target: str = "") -> str:
     keys = sorted(means, key=int)
     calls = "Tool calls" + (" (min/median/max)" if report["repeat"] > 1 else "")
     headers = ["Fixture", "Status", "Failed checks", calls, *(f"pass^{escape(k)}" for k in keys)]
-    rows, details = [], []
+    rows, details, labels = [], [], []
     for index, fx in enumerate(report["fixtures"]):
         label = _text(fx["id"])
+        metric_label = label
         if by_trace:
             run = fx["runs"][0]
             trace_id = str(run["trace_id"])
             short = trace_id[:8] + "…" + trace_id[-4:] if len(trace_id) > 12 else trace_id
+            metric_label = f"{_text(run['policy_id'])} · {_text(short)}"
             label = f'{_text(run["policy_id"])} · <span title="{_text(trace_id)}">{_text(short)}</span>'
+        labels.append(metric_label)
         link = f"{anchor}-fixture-{index}"
         failed = sorted(
             {
@@ -181,7 +186,20 @@ def _section(directory: Path, anchor: str, target: str = "") -> str:
             f'<details id="{link}"><summary>{status} · {label} — {_text(fx["title"])}</summary>'
             f"{attempts}</details>"
         )
-    return "\n".join([*parts, _table(headers, rows), *details, '<a href="#top">Back to top</a></section>'])
+    measurements = [
+        "<tr><th>" + label + "</th>" + "".join(f"<td>{cell}</td>" for cell in usage.cells(row)) + "</tr>"
+        for label, row in zip([*labels, "All"], [*report["fixtures"], report], strict=True)
+    ]
+    return "\n".join(
+        [
+            *parts,
+            _table(headers, rows),
+            "<h3>Cost and latency</h3>",
+            _table(["Fixture", *usage.HEADERS], measurements),
+            *details,
+            '<a href="#top">Back to top</a></section>',
+        ]
+    )
 
 
 def _matrix(directory: Path) -> str:

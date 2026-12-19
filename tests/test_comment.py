@@ -180,6 +180,7 @@ def test_compare_markdown_and_json_flags(tmp_path: Path, capsys) -> None:
         == 1
     )
     payload = json.loads(capsys.readouterr().out)
+    assert payload.pop("metrics")["total_cost_usd"]["delta"] is None
     assert payload == {
         "exit_code": 1,
         "identity_conflicts": [],

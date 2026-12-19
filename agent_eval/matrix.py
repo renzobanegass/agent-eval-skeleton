@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from agent_eval import usage
 from agent_eval.report import STATUS_ORDER
 
 
@@ -59,7 +60,11 @@ def write_matrix(directory: Path, reports: dict[str, dict[str, Any]]) -> None:
     summaries = {}
     for name in targets:
         report = reports[name]
-        summaries[name] = {"report": f"{name}/report.json", "summary": report["summary"]}
+        summaries[name] = {
+            "report": f"{name}/report.json",
+            "summary": report["summary"],
+            "metrics": report.get("metrics", {}),
+        }
         for fixture in report["fixtures"]:
             fixtures.setdefault(fixture["id"], {})[name] = fixture["status"]
 
@@ -85,6 +90,15 @@ def write_matrix(directory: Path, reports: dict[str, dict[str, Any]]) -> None:
             f"| [{name}]({name}/report.md) | " + " | ".join(str(counts[key]) for key in columns) + " |"
         )
 
+    lines += [
+        "",
+        "## Cost and latency",
+        "",
+        "| Target | " + " | ".join(usage.HEADERS) + " |",
+        "|---|" + "---|" * len(usage.HEADERS),
+    ]
+    for name in targets:
+        lines.append(f"| {name} | " + " | ".join(usage.cells(reports[name])) + " |")
     directory.mkdir(parents=True, exist_ok=True)
     payload = {"targets": summaries, "fixtures": fixtures}
     (directory / "matrix.json").write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", "utf-8")

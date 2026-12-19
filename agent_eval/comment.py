@@ -11,7 +11,7 @@ from __future__ import annotations
 from fractions import Fraction
 from typing import Any
 
-from agent_eval import __version__
+from agent_eval import __version__, usage
 from agent_eval.report import fixture_notes, format_identity, is_failing, summary_line
 from agent_eval.stats import FEW_TRIALS, format_interval, newcombe_diff, pass_at_k
 
@@ -282,6 +282,7 @@ def build_comment(
     conflicts: list[str] | None = None,
     marker: str = MARKER,
     pass_k_gate: dict[str, Any] | None = None,
+    changes: dict[str, Any] | None = None,
     allow_removed: bool = False,
 ) -> tuple[str, list[str]]:
     """The PR comment for `current` (against `baseline` when given) and the regressed fixture ids.
@@ -308,9 +309,13 @@ def build_comment(
         verdict = _verdict(summary, failing, regressions)
         if any(row["verdict"] == "incomparable" for row in gate_rows):
             verdict = "pass-k comparison incomplete · " + verdict
+    if changes and any(r["verdict"] == "regression" for r in changes.values()):
+        verdict = "performance regression · " + verdict.replace("no regression", "no fixture regression")
     lines = [marker, f"### agent-eval: {verdict}", ""]
     lines += [f"**{summary_line(summary)}**" + (" (strict: partial counts as failing)" if strict else "")]
     lines += ["", _header_line(current), ""]
+    if changes:
+        lines += [*usage.comparison_lines(changes), ""]
     if conflicts:
         lines += [
             "> **Identity mismatch:** the baseline comes from a different agent ("

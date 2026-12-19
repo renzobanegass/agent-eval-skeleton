@@ -1,0 +1,16 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "result": "Read the file.",
+  "total_cost_usd": 0.01234,
+  "usage": {
+    "input_tokens": 12,
+    "cache_read_input_tokens": 200,
+    "cache_creation_input_tokens": 30,
+    "output_tokens": 7
+  },
+  "modelUsage": {
+    "claude-example": {"inputTokens": 12, "outputTokens": 7, "costUSD": 0.01234}
+  }
+}
