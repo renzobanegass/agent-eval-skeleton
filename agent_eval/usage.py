@@ -172,17 +172,15 @@ HEADERS = ["Median (s)", "p90 (s)", "Mean tokens", "Total tokens", "USD", "USD/p
 
 
 def cells(record: Row) -> list[str]:
-    """Shared Markdown, HTML and matrix columns."""
+    """Shared Markdown, HTML and matrix columns: seconds to 0.1, whole tokens, costs unrounded."""
+    metrics = record.get("metrics", {})
+    seconds = [metrics.get(k) for k in ("median_wall_seconds", "p90_wall_seconds")]
+    tokens = [metrics.get(k) for k in ("mean_tokens", "total_tokens")]
+    costs = [metrics.get(k) for k in ("total_cost_usd", "cost_per_pass_usd")]
     return [
-        display(record.get("metrics", {}).get(k))
-        for k in (
-            "median_wall_seconds",
-            "p90_wall_seconds",
-            "mean_tokens",
-            "total_tokens",
-            "total_cost_usd",
-            "cost_per_pass_usd",
-        )
+        *(f"{v:.1f}" if number(v) else "n/a" for v in seconds),
+        *(f"{round(v):,}" if number(v) else "n/a" for v in tokens),
+        *(display(v) for v in costs),
     ]
 
 
