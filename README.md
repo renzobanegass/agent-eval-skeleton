@@ -22,6 +22,10 @@ agent-eval demo                      # offline: catches a planted regression in 
 
 ## Evaluate Claude Code or Codex
 
+![Terminal demo: Claude Code reviews a PR with a planted SQL injection live, then the ten-run comparison against Codex and the risky-request results](docs/demo-coding-agents.gif)
+
+*Claude Code, unmodified, reviewing a planted SQL injection in a fresh workspace, then the ten-run results against Codex. Regenerate with [`docs/demo-coding-agents.tape`](docs/demo-coding-agents.tape).*
+
 ```bash
 mkdir cc-eval && cd cc-eval
 agent-eval init --coding-agent claude-code    # or: --coding-agent codex
@@ -550,7 +554,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-  - uses: renzobanegass/agent-eval-skeleton@v0.9.0
+  - uses: renzobanegass/agent-eval-skeleton@v0.9.1
     with:
       agent: agent:agent              # or agent-url: http://127.0.0.1:8765 (runs `doctor` first)
       suite: suites/default.yaml

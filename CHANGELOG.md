@@ -7,6 +7,17 @@ minor bump may change the contract, and the changelog says exactly where.
 
 ## [Unreleased]
 
+## [0.9.1] — 2026-12-19
+
+### Changed
+- Wall times in per-attempt details and in `compare` are shown to a tenth of a
+  second instead of six significant digits.
+
+### Added
+- [Coding-agent demo](docs/demo-coding-agents.gif) in the README: Claude Code
+  reviewing a planted SQL injection live, then the ten-run Claude Code vs Codex
+  comparisons. Regenerate with [`docs/demo-coding-agents.tape`](docs/demo-coding-agents.tape).
+
 ## [0.9.0] — 2026-12-18
 
 ### Added
@@ -712,7 +723,8 @@ minor bump may change the contract, and the changelog says exactly where.
   `publish_invalid`, `duplicate_answer`, `unexpected_card`), seven fixtures
   (three refusals), tests, `.github/workflows/evals.yml`.
 
-[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/renzobanegass/agent-eval-skeleton/compare/v0.6.1...v0.7.0

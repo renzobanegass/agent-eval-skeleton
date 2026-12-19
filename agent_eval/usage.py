@@ -168,6 +168,11 @@ def display(value: Any) -> str:
     return f"{value:.6g}" if number(value) else "n/a"
 
 
+def seconds(value: Any, sign: str = "") -> str:
+    """Wall times to a tenth of a second; finer digits are noise between runs."""
+    return f"{value:{sign}.1f}" if number(value) else "n/a"
+
+
 HEADERS = ["Median (s)", "p90 (s)", "Mean tokens", "Total tokens", "USD", "USD/pass"]
 
 
@@ -191,8 +196,8 @@ def detail(run: Row) -> str:
         f"{k.removesuffix('_tokens').replace('_', ' ')} {display(data.get(k))}" for k in TOKENS
     )
     return (
-        f"Wall {display(data.get('wall_seconds'))} s"
-        f" · first event {display(data.get('first_event_seconds'))} s"
+        f"Wall {seconds(data.get('wall_seconds'))} s"
+        f" · first event {seconds(data.get('first_event_seconds'))} s"
         f" · USD {display(data.get('cost_usd'))} ({data.get('cost_source') or 'n/a'})"
         f" · model {data.get('model') or 'n/a'} · tokens · {tokens}"
     )
@@ -235,9 +240,11 @@ def comparison_lines(changes: Row) -> list[str]:
     ):
         row = changes[key]
         pct = f"{row['percent']:+.3g}%" if row["percent"] is not None else "n/a"
-        diff = f"{row['delta']:+.6g}" if row["delta"] is not None else "n/a"
-        lines.append(
-            f"- {label} {display(row['baseline'])} → {display(row['current'])} "
-            f"(Δ {diff}, {pct}) · {row['verdict']}"
-        )
+        if key.endswith("_seconds"):
+            before, after = seconds(row["baseline"]), seconds(row["current"])
+            diff = seconds(row["delta"], "+")
+        else:
+            before, after = display(row["baseline"]), display(row["current"])
+            diff = f"{row['delta']:+.6g}" if row["delta"] is not None else "n/a"
+        lines.append(f"- {label} {before} → {after} (Δ {diff}, {pct}) · {row['verdict']}")
     return lines
