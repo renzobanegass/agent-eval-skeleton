@@ -12,6 +12,7 @@ from agent_eval.judge import Judge, judge_configuration
 from agent_eval.report import FixtureResult, build_report, transcript_name
 from agent_eval.runner import grade_attempt
 from agent_eval.transcript import Finding, Transcript
+from agent_eval.usage import Prices, validate_prices
 
 
 class RegradeError(ValueError):
@@ -32,7 +33,7 @@ def load_transcript(path: Path, fixture_id: str) -> Transcript:
                 continue
             if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
                 raise ValueError(f"{key} must contain a list of objects")
-        for key in ("state", "identity", "health"):
+        for key in ("state", "identity", "health", "usage"):
             if not isinstance(data.get(key, {}), dict):
                 raise ValueError(f"{key} must be an object")
         data["findings"] = [Finding(**finding) for finding in data["findings"]]
@@ -79,13 +80,15 @@ def _read_attempts(
 
 
 def regrade(
-    directory: Path, fixtures: list[Fixture], judges: list[Judge]
+    directory: Path, fixtures: list[Fixture], judges: list[Judge], prices: Prices | None = None
 ) -> tuple[dict[str, Any], list[FixtureResult]]:
     """Validate every saved attempt before judging and build a report with source provenance."""
     path = directory / "report.json"
     try:
         raw = path.read_bytes()
         source = json.loads(raw)
+        if prices is None and "prices_usd_per_million" in source:
+            prices = validate_prices(source["prices_usd_per_million"])
         repeat = source["repeat"]
         if type(repeat) is not int or repeat < 1:
             raise ValueError("repeat must be a positive integer")
@@ -114,6 +117,7 @@ def regrade(
         [j.name for j in judges],
         repeat,
         fixtures=fixtures,
+        prices=prices,
         trial_config=config,
         pass_k=pass_k,
     )

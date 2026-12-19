@@ -26,7 +26,7 @@ def test_codex_sample_and_export(monkeypatch, capsys):
     popen.return_value.__enter__.return_value = process
     post = MagicMock()
     monkeypatch.setattr(subprocess, "Popen", popen)
-    monkeypatch.setattr(codex_otel.urllib.request, "urlopen", post)
+    monkeypatch.setattr("urllib.request.urlopen", post)
     endpoint = "http://127.0.0.1:1234/v1/traces"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", endpoint)
     assert codex_otel.main(["task"]) == 17
@@ -67,10 +67,14 @@ def test_launchers(monkeypatch, confirm):
     monkeypatch.setattr(os, "environ", {"CC_CONFIRM": confirm})
     task = "a 'quoted' task"
     monkeypatch.setattr(sys, "argv", ["run.py", task])
-    launch = MagicMock()
-    monkeypatch.setattr(os, "execvp", launch)
-    runpy.run_module("agent_eval.coding_agents.claude_code", run_name="__main__")
-    args = launch.call_args.args[1]
+    launch = MagicMock(return_value=subprocess.CompletedProcess([], 17, "plain"))
+    monkeypatch.setattr(subprocess, "run", launch)
+    monkeypatch.delitem(sys.modules, "agent_eval.coding_agents.claude_code", raising=False)
+    with pytest.raises(SystemExit) as exit:
+        runpy.run_module("agent_eval.coding_agents.claude_code", run_name="__main__")
+    assert exit.value.code == 17
+    args = launch.call_args.args[0]
+    assert args[args.index("--output-format") + 1] == "json"
     assert args[2] == task and args[args.index("--setting-sources") + 1] == "project"
     assert os.environ["ENABLE_TOOL_SEARCH"] == "false"
     mcp = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]["user"]

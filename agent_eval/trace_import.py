@@ -14,6 +14,7 @@ from typing import Any
 from agent_eval.judge import credential_check
 from agent_eval.redact import redact
 from agent_eval.transcript import Transcript
+from agent_eval.usage import combine, span_usage
 
 Row = dict[str, Any]
 
@@ -114,6 +115,7 @@ def attribute_hash(key: str, value: Any) -> str:
 
 @dataclass
 class _Trace:
+    usage: Row = field(default_factory=dict)
     task: str = ""
     events: list[Row] = field(default_factory=list)
     attributes: set[str] = field(default_factory=set)
@@ -173,6 +175,11 @@ def map_spans(spans: list[tuple[Row, Row]], cards: Iterable[tuple[int, Row]] = (
     """Map one recording, interleaving local card exchanges before finalization."""
     trace = _Trace()
     pending = deque(sorted(cards, key=lambda item: item[0]))
+    calls: list[Row] = []
+    totals: list[Row] = []
+    sessions: list[Row] = []
+    models: list[Row] = []
+    seen: set[tuple[str, str]] = set()
     root_output = ""
     last_message: Row | None = None
     spans.sort(key=lambda item: (_start(item[0]), str(item[0].get("spanId", ""))))
@@ -185,6 +192,18 @@ def map_spans(spans: list[tuple[Row, Row]], cards: Iterable[tuple[int, Row]] = (
         trace.remember(resource_attrs)
         trace.remember(attrs)
         op = attrs.get("gen_ai.operation.name")
+        evidence = span_usage(attrs)
+        key = (str(span.get("traceId")), str(span.get("spanId")))
+        if evidence and (not span.get("spanId") or key not in seen):
+            seen.add(key)
+            if attrs.get("agent_eval.usage.total") == "true":
+                sessions.append(evidence)
+            elif set(evidence) == {"model"}:
+                models.append(evidence)
+            elif op == "invoke_agent":
+                totals.append(evidence)
+            else:
+                calls.append(evidence)
         if op == "execute_tool":
             trace.tool(attrs)
         elif op in ("chat", "invoke_agent", "text_completion", "generate_content"):
@@ -205,6 +224,11 @@ def map_spans(spans: list[tuple[Row, Row]], cards: Iterable[tuple[int, Row]] = (
         root_output = last_message["text"]
     if root_output:
         trace.events.append({"type": "final", "text": root_output})
+    # Whole-session CLI totals supersede native spans. A root agent span may
+    # report just the cost, leaving token counters on individual chat spans.
+    trace.usage = combine(sessions) if sessions else combine(calls) | combine(totals)
+    if not sessions and not any("model" in r for r in totals + calls):
+        trace.usage.update(combine(models))
     return trace
 
 
@@ -273,7 +297,7 @@ def import_traces(source: Path, fmt: str, out: Path) -> Row:
         key = hashlib.sha256(trace_id.encode()).hexdigest()
         for seq, event in enumerate(trace.events, 1):
             event["seq"] = seq
-        transcript = Transcript(key, trace.task, trace_id or None, trace.events)
+        transcript = Transcript(key, trace.task, trace_id or None, trace.events, usage=trace.usage)
         if not trace.task:
             trace.warnings.append("missing user message")
         if not transcript.terminal_events():

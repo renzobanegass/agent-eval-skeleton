@@ -32,6 +32,7 @@ def test_jobs_keeps_fixture_order_and_statuses() -> None:
     assert all(r.status == "pass" for r in parallel)
 
 
+@pytest.mark.usefixtures("fixed_measurement_clock")
 def test_jobs_report_is_byte_identical_to_serial() -> None:
     fixtures = load_fixtures(FIXTURES)
     judges = [RubricJudge()]

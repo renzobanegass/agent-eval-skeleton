@@ -235,6 +235,7 @@ def test_healthy_toy_agent_passes_every_contract_check() -> None:
     } <= names
 
 
+@pytest.mark.usefixtures("fixed_measurement_clock")
 def test_reports_are_byte_identical_across_runs(tmp_path: Path) -> None:
     run_cli(tmp_path / "a", "--agent", "examples.toy_agent:ToyAgent")
     run_cli(tmp_path / "b", "--agent", "examples.toy_agent:ToyAgent")

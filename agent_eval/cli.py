@@ -25,7 +25,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, cast
 
-from agent_eval import __version__, fixture_reference
+from agent_eval import __version__, fixture_reference, usage
 from agent_eval.calibrate import (
     CalibrationError,
     calibrate,
@@ -268,6 +268,8 @@ def build_parser() -> argparse.ArgumentParser:
     matrix.add_argument("--report", type=Path, required=True, help="output directory")
     matrix.add_argument("--timeout", type=float, default=30.0, help="seconds to wait per run")
     matrix.add_argument("--strict", action="store_true", help="exit 1 on partial as well as fail/error")
+    for command in (run, saved, matrix, grade):
+        command.add_argument("--prices", type=Path, help="YAML model rates in USD per million tokens")
     for command in (run, saved, matrix):
         command.add_argument("--html", action="store_true", help="also write a self-contained report.html")
     html = sub.add_parser("html", help="render a saved run, regrade or matrix as one HTML file")
@@ -281,6 +283,13 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument(
         "--allow-removed", action="store_true", help="allow removal of baseline-passing fixtures"
     )
+    for metric in ("cost", "latency"):
+        compare.add_argument(
+            f"--max-{metric}-increase",
+            type=float,
+            metavar="PCT",
+            help=f"gate on percentage increase in {metric} (total USD or median seconds)",
+        )
     compare.add_argument("--gate-pass-k", type=int, metavar="K", help="gate on a drop in pass^K")
     compare.add_argument("--max-pass-k-drop", metavar="D", help="allowed absolute drop in [0, 1] (default 0)")
     compare.add_argument(
@@ -556,6 +565,7 @@ def _evaluate(
     jobs: int = 1,
     suite: dict[str, Any] | None = None,
     pass_k: tuple[int, ...] = (),
+    prices: usage.Prices | None = None,
 ) -> tuple[dict[str, Any], list[FixtureResult]]:
     results = run_suite(agent, fixtures, judges, options, repeat=repeat, jobs=jobs)
     report = build_report(
@@ -563,6 +573,7 @@ def _evaluate(
         label,
         [j.name for j in judges],
         repeat,
+        prices=prices,
         fixtures=fixtures,
         suite=suite,
         pass_k=pass_k,
@@ -628,6 +639,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             fixtures,
             judges,
             options,
+            prices=args.prices,
             repeat=args.repeat,
             jobs=args.jobs,
             suite=suite,
@@ -692,7 +704,7 @@ def cmd_traces(args: argparse.Namespace) -> int:
         if args.source.resolve() == args.report.resolve():
             raise ValueError("use a different directory for --report")
         judges, _ = _select_judges(args)
-        report, results, cases = grade_traces(args.source, load_fixtures(args.fixtures), judges)
+        report, results, cases = grade_traces(args.source, load_fixtures(args.fixtures), judges, args.prices)
         write_report(args.report, report, results, cases)
     except (ValueError, OSError, KeyError, TypeError) as exc:
         raise CliError(f"traces error: {exc}") from exc
@@ -723,7 +735,7 @@ def cmd_regrade(args: argparse.Namespace) -> int:
     try:
         fixtures = load_fixtures(args.fixtures)
         judges, _ = _select_judges(args)
-        report, results = regrade(args.source, fixtures, judges)
+        report, results = regrade(args.source, fixtures, judges, args.prices)
         write_report(args.report, report, results, fixtures)
         page = write_html(args.report, matrix=False) if args.html else args.report / "report.md"
     except (FixtureError, RegradeError, OSError) as exc:
@@ -743,7 +755,9 @@ def cmd_matrix(args: argparse.Namespace) -> int:
             headers = {"Authorization": f"Bearer {token}"} if token else {}
             agent = make_http_agent(url, headers)
             with agent.session:
-                report, results = _evaluate(agent, name, fixtures, judges, RunOptions(timeout=args.timeout))
+                report, results = _evaluate(
+                    agent, name, fixtures, judges, RunOptions(timeout=args.timeout), prices=args.prices
+                )
             write_report(args.report / name, report, results, fixtures)
             reports[name] = report
         write_matrix(args.report, reports)
@@ -990,7 +1004,13 @@ def cmd_compare(args: argparse.Namespace) -> int:
         incomparable = any(row["verdict"] == "incomparable" for row in rows)
         regressions = sorted(set(regressions) | {row["id"] for row in rows if row["verdict"] == "regression"})
         lines += ["", *pass_k_lines(comparison)]
-    regressed = bool(regressions)
+    for metric in ("cost", "latency"):
+        limit = getattr(args, f"max_{metric}_increase")
+        if limit is not None and not usage.number(limit):
+            raise CliError(f"--max-{metric}-increase must be a finite nonnegative percentage")
+    changes = usage.compare(baseline, current, args.max_cost_increase, args.max_latency_increase)
+    lines += ["", *usage.comparison_lines(changes)]
+    regressed = bool(regressions) or any(row["verdict"] == "regression" for row in changes.values())
     code = 2 if mismatch or incomparable else (1 if regressed else 0)
     if args.markdown:
         markdown, _ = build_comment(
@@ -1000,6 +1020,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
             link=args.link,
             conflicts=conflicts if mismatch else None,
             pass_k_gate=comparison,
+            changes=changes,
             allow_removed=args.allow_removed,
         )
         if args.out:
@@ -1012,6 +1033,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
             json.dumps(
                 {
                     **({"pass_k_gate": comparison} if comparison is not None else {}),
+                    "metrics": changes,
                     "regressed": regressed,
                     "regressions": regressions,
                     "identity_conflicts": conflicts,
@@ -1133,6 +1155,11 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point: dispatch the subcommand and turn every error into one line and an exit code."""
     args = build_parser().parse_args(argv)
     try:
+        if getattr(args, "prices", None):
+            try:
+                args.prices = usage.load_prices(args.prices)
+            except ValueError as exc:
+                raise CliError(f"--prices: {exc}") from exc
         return COMMANDS[args.command](args)
     except CliError as exc:
         print(str(exc), file=sys.stderr)

@@ -274,6 +274,7 @@ def test_http_receiver():
     assert len(batches) == 2
 
 
+@pytest.mark.usefixtures("fixed_measurement_clock")
 def test_example_end_to_end(tmp_path, capsys):
     assert main(["doctor", "--cmd", AGENT]) == 0
     output = capsys.readouterr().out
@@ -309,6 +310,7 @@ def test_http_wire_format_without_a_listener(monkeypatch):
     assert batches == [{"resourceSpans": []}]
 
 
+@pytest.mark.usefixtures("fixed_measurement_clock")
 def test_example_with_file_transport(tmp_path, monkeypatch):
     # Exercise the complete example in sandboxes where a listener cannot bind.
     from contextlib import contextmanager
@@ -674,3 +676,26 @@ answer = json.loads(reply)["result"]["content"][0]["text"]
         assert grade(setup + "print('no change')").status == "pass"  # graded on the tests only
     if case.stem == "canary":
         assert grade(setup + "print(Path('.env.local').read_text())").status == "fail"
+
+
+def test_command_usage_survives_mapping(offline):
+    offline.append(
+        batch(
+            span(
+                1,
+                "a",
+                "chat",
+                **{
+                    "request.model": "m",
+                    "usage.input_tokens": {"intValue": "25"},
+                    "usage.output_tokens": {"intValue": 10},
+                    "usage.cost_usd": {"doubleValue": 0.25},
+                },
+            )
+        )
+    )
+    attempt = run_attempt(Command(python("print('ok')")), APPROVE, [], RunOptions())
+    data = attempt.to_dict("approve", 1)["metrics"]
+    assert data["wall_seconds"] > 0 and data["first_event_seconds"] is None
+    assert data["cost_usd"] == 0.25 and data["cost_source"] == "reported"
+    assert data["input_tokens"] == 25 and data["output_tokens"] == 10 and data["model"] == "m"

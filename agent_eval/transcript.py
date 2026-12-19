@@ -44,6 +44,8 @@ class Transcript:
     exception: dict[str, Any] | None = None
     command: dict[str, Any] | None = None
 
+    usage: dict[str, Any] = field(default_factory=dict)
+
     def events_of(self, *types: str) -> list[dict[str, Any]]:
         """The events whose `type` is one of `types`, in order."""
         return [e for e in self.events if e.get("type") in types]

@@ -7,8 +7,8 @@ agent-eval run --agent ... --fixtures fixtures/ --judge none
 With `--judge none` (or `--no-llm-judge`, or `auto` in a shell with no key)
 nothing leaves the process except the traffic to the agent under test. Every
 check below is a pure function over the recorded transcript: no network, no
-key, no randomness, so the report is byte-identical run after run against a
-scripted agent and diffs cleanly against `baseline/report.json`. This is the
+key, no randomness. A scripted agent can produce the same verdicts even
+when the measured durations vary. This is the
 path CI runs and the only one that can pass an attempt; a model judge can be
 added later and can only add failures.
 

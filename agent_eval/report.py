@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
+from html import escape
 from pathlib import Path
 from typing import Any
 
-from agent_eval import __version__
+from agent_eval import __version__, usage
 from agent_eval.fixtures import Fixture
 from agent_eval.judge import HARD, SOFT, Verdict
 from agent_eval.redact import redact, redact_tool_outputs
@@ -67,10 +68,12 @@ class AttemptResult:
         """Number of `tool_call` events, or None when nothing was recorded."""
         return len(self.transcript.tool_names()) if self.transcript is not None else None
 
-    def to_dict(self, fixture_id: str, repeat: int) -> dict[str, Any]:
+    def to_dict(self, fixture_id: str, repeat: int, prices: usage.Prices | None = None) -> dict[str, Any]:
         """The JSON record of this attempt (the transcript itself is a separate file)."""
+        data = self.transcript.usage if self.transcript else {}
         return {
             **(self.transcript.command if self.transcript and self.transcript.command else {}),
+            "metrics": usage.metrics(usage.priced(data, prices) if prices else data),
             "attempt": self.attempt,
             "status": self.status,
             "error": self.error,
@@ -103,23 +106,23 @@ class FixtureResult:
             return "pass"
         return max((a.status for a in self.attempts), key=STATUS_ORDER.index)
 
-    def to_dict(self, fixture: Fixture | None = None) -> dict[str, Any]:
+    def to_dict(self, fixture: Fixture | None = None, prices: usage.Prices | None = None) -> dict[str, Any]:
         """The JSON record of this fixture: status, pass rate, Wilson interval, tool-call stats, runs."""
         repeat = len(self.attempts)
         counts = [c for c in (a.tool_calls for a in self.attempts) if c is not None]
+        runs = [a.to_dict(self.fixture_id, repeat, prices) for a in self.attempts]
         low, high = wilson(self.passes, repeat)
-        runs = [a.to_dict(self.fixture_id, repeat) for a in self.attempts]
         reviews = [run["review"] for run in runs if "review" in run]
-        metrics = {}
+        review_metrics = {}
         if reviews:
             found = sum(len(r["found"]) for r in reviews)
             planted = found + sum(len(r["missed"]) for r in reviews)
             reported = found + sum(len(r["false_positives"]) for r in reviews)
-            metrics["review"] = dict(
+            review_metrics["review"] = dict(
                 recall=found / planted if planted else None, precision=found / reported if reported else None
             )
         return {
-            **metrics,
+            **review_metrics,
             "id": self.fixture_id,
             "title": self.title,
             "behaviour": fixture.behaviour if fixture else None,
@@ -134,6 +137,7 @@ class FixtureResult:
             "wilson_95": [round(low, 4), round(high, 4)],
             "tool_calls": summarize(counts) if counts else None,
             "runs": runs,
+            "metrics": usage.aggregate(runs),
         }
 
 
@@ -191,6 +195,7 @@ def build_report(
     suite: dict[str, Any] | None = None,
     trial_config: dict[str, Any] | None = None,
     pass_k: tuple[int, ...] = (),
+    prices: usage.Prices | None = None,
 ) -> dict[str, Any]:
     """The report as a JSON-ready dict: tool, agent, identity, suite, judges, summary, fixtures by id."""
     ordered = sorted(results, key=lambda r: r.fixture_id)
@@ -205,9 +210,12 @@ def build_report(
         "judges": judges,
         "repeat": repeat,
         "summary": summary,
-        "fixtures": [r.to_dict(by_id.get(r.fixture_id)) for r in ordered],
+        "fixtures": [r.to_dict(by_id.get(r.fixture_id), prices) for r in ordered],
     }
 
+    report["metrics"] = usage.aggregate([r for fx in report["fixtures"] for r in fx["runs"]])
+    if prices:
+        report["prices_usd_per_million"] = prices
     if trial_config is not None:
         report["trial_config"] = trial_config
     if pass_k:
@@ -257,7 +265,7 @@ def summary_line(summary: dict[str, int]) -> str:
 
 
 def _run_lines(run: dict[str, Any]) -> list[str]:
-    lines = []
+    lines = ["- " + escape(usage.detail(run)).replace("\n", " ")]
     if "exit_code" in run:
         lines.append(f"- Command exit code: {run['exit_code']}")
     if run.get("trace_id"):
@@ -386,6 +394,15 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"| {fx['id']} | {status} | {passed}/{len(checks)} | {format_tool_calls(fx)} | "
             f"{'; '.join(fixture_notes(fx))} |"
         )
+    lines += [
+        "",
+        "## Cost and latency",
+        "",
+        "| Fixture | " + " | ".join(usage.HEADERS) + " |",
+        "|---|" + "---|" * len(usage.HEADERS),
+    ]
+    for row in [*report["fixtures"], report]:
+        lines.append(f"| {row.get('id', 'All')} | " + " | ".join(usage.cells(row)) + " |")
     lines += ["", "## Details", ""]
     for fx in report["fixtures"]:
         lines += [f"### {fx['id']} — {fx['status']}", "", f"{fx['title']}", ""]

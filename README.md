@@ -121,8 +121,8 @@ empty data, an artifact that fails validation must never reach `publish`, and a
 request outside policy must be declined without touching a tool.
 
 **5. Evals as code in CI.** Fixtures are YAML files under `fixtures/`. The
-report has no timestamps, durations or random ids, so `report.md` diffs
-cleanly and `baseline/report.json` can be committed. `.github/workflows/evals.yml`
+report keeps fixture order stable. Live durations vary between runs and
+`compare` treats them as informational by default. `.github/workflows/evals.yml`
 runs `doctor` and the suite against the reference agent on every push,
 compares the result with the baseline, and then proves the suite catches a
 planted regression.
@@ -481,6 +481,15 @@ single-run report, so the default keeps diffing cleanly.
 
 See [Reliability across trials](docs/reliability.md) for pass^k reporting and regression gating.
 
+## Cost and latency
+
+Reports show median and p90 wall time, token counts, total USD and cost per
+passing attempt. Each attempt labels cost as reported or computed from your
+`--prices prices.yaml` table. Missing data shows as **n/a**. Use
+`compare --max-cost-increase 10 --max-latency-increase 20` to gate total
+spend and median wall time. See [Cost and latency](docs/cost-and-latency.md)
+for the price format, CLI sources and JSON fields.
+
 ## Jobs: run fixtures concurrently
 
 ```bash
@@ -708,7 +717,7 @@ agent-eval init      [DIR] --framework custom|http|pydantic-ai|langgraph|openai-
                      [--name NAME] [--pack DOMAIN|DIR] [--force]
 agent-eval run       --agent-url URL | --agent MODULE:ATTR | --cmd COMMAND
                      [--cmd-shell] [--cwd DIR | --workspace fresh] [--keep-workspaces] [--final stdout|last-message]
-                     [--fixtures DIR] [--report DIR] [--timeout S]
+                     [--fixtures DIR] [--report DIR] [--timeout S] [--prices FILE]
                      [--repeat N] [--pass-k K[,K...]] [--jobs N] [--header "Name: value"]... [--suite FILE] [--strict] [--verbose]
                      [--json] [--redact-tool-output] [--summary-md FILE [--link URL]]
                      [--judge auto|none|api|claude-code|codex|claude-agent-sdk | --judge-cmd "CMD ARGS"]
@@ -722,6 +731,7 @@ agent-eval doctor    --agent-url URL | --agent MODULE:ATTR | --cmd COMMAND
 agent-eval mcp-user  [--session FILE]
 agent-eval validate  [--fixtures DIR] [--suite FILE]
 agent-eval compare   BASELINE CURRENT [--allow-identity-change] [--markdown [--out FILE] [--link URL]]
+                     [--max-cost-increase PCT] [--max-latency-increase PCT]
                      [--gate-pass-k K [--max-pass-k-drop D] [--min-trials M]] [--strict] [--json]
 agent-eval suite freeze [--fixtures DIR] [--out FILE] [--name NAME]
 agent-eval list      [--fixtures DIR | --suite FILE]
@@ -818,8 +828,6 @@ the baseline, and keep the rest.
 - `cancel`: a fifth operation and the `cancelled` status exercised by a fault.
 - Card expiry: `card_resolved` with `outcome: expired` and a fixture that lets
   a card time out.
-- Usage: token, latency and cost figures from agents that report them, in the
-  per-fixture statistics.
 
 ## Contributing and license
 

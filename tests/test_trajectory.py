@@ -107,6 +107,7 @@ def test_sequence_failure_can_be_soft(tmp_path, monkeypatch) -> None:
     assert main([*args, "--strict"]) == 1
 
 
+@pytest.mark.usefixtures("fixed_measurement_clock")
 def test_verifier_get_after_retry_and_reports_are_byte_stable(tmp_path, monkeypatch) -> None:
     from examples.pack_agents.support_agent import SupportAgent, SupportRun
 

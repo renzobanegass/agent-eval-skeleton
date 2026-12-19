@@ -7,21 +7,14 @@ message goes to stdout as the final answer.
 """
 
 import json
-import os
 import secrets
 import subprocess
 import sys
 import time
-import urllib.request
 from collections.abc import Iterable
 from typing import Any
 
-
-def attr(key: str, value: object) -> dict[str, object]:
-    """Encode a tool attribute as an OTLP string."""
-    if not isinstance(value, str):
-        value = json.dumps(value)
-    return {"key": key, "value": {"stringValue": value}}
+from agent_eval.coding_agents.telemetry import attr, export, usage_span
 
 
 def translate(lines: Iterable[str]) -> tuple[list[dict[str, Any]], str]:
@@ -30,12 +23,28 @@ def translate(lines: Iterable[str]) -> tuple[list[dict[str, Any]], str]:
     started: dict[str | None, int] = {}
     spans: list[dict[str, Any]] = []
     final = ""
+    model = None
     for line in lines:
         try:
             event = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(event, dict) or not isinstance(event.get("item"), dict):
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") in ("thread.started", "turn.started", "turn.completed"):
+            model = event.get("model", model)
+        if event.get("type") == "turn.completed" and isinstance(raw := event.get("usage"), dict):
+            spans.append(
+                usage_span(
+                    {
+                        **raw,
+                        "model": raw.get("model", model),
+                        "reasoning_tokens": raw.get("reasoning_output_tokens", raw.get("reasoning_tokens")),
+                    },
+                    trace_id,
+                )
+            )
+        if not isinstance(event.get("item"), dict):
             continue
         item = event["item"]
         now = time.time_ns()
@@ -85,20 +94,7 @@ def main(argv: list[str]) -> int:
         assert proc.stdout is not None
         spans, final = translate(proc.stdout)
         code = proc.wait()
-    endpoint = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-    if endpoint and spans:
-        body = {
-            "resourceSpans": [
-                {
-                    "resource": {"attributes": [attr("service.name", "codex")]},
-                    "scopeSpans": [{"scope": {"name": "codex-jsonl-adapter"}, "spans": spans}],
-                }
-            ]
-        }
-        request = urllib.request.Request(
-            endpoint, json.dumps(body).encode(), {"Content-Type": "application/json"}
-        )
-        urllib.request.urlopen(request, timeout=10).read()
+    export("codex", spans)
     print(final)
     return code
 

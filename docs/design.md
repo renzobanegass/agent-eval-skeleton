@@ -217,13 +217,10 @@ first public results of the suite against agents people actually use.
 
 ## Why the report has no timestamps
 
-`report.json` and `report.md` contain no timestamps, durations, random ids or
-absolute paths. Two runs of the same agent on the same fixtures produce
-byte-identical files. That makes `report.md` diffs read as the bug itself,
-lets `baseline/report.json` be committed and gated with `compare`, and lets
-`--repeat` statistics (pass rate, Wilson interval, tool-call min/median/max) be
-reproducible. Timing is useful; it belongs in CI logs, not in the artefact you
-diff.
+Reports keep fixture ordering stable and omit absolute clock times. Live
+attempts record elapsed seconds, which vary between runs. Re-rendering the
+same measurements is reproducible. By default `compare` ignores performance
+changes when deciding the exit status. See [Cost and latency](cost-and-latency.md).
 
 ## What was deliberately left out
 

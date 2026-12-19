@@ -157,6 +157,7 @@ class Command:
                 cards.append((record["resolved"], resolution))
                 record["resolution"] = resolution
         trace = map_spans(spans, cards)
+        transcript.usage = trace.usage
         if records:
             # The scripted user's tools already appear as cards; as tool calls they would count twice.
             user_tools = {tool["name"] for tool in USER_TOOLS}

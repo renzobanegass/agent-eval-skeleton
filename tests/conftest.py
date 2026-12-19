@@ -34,3 +34,9 @@ def toy_agent() -> Iterator[object]:
     for server in servers:
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture
+def fixed_measurement_clock(monkeypatch):
+    """Keep byte equality assertions meaningful without changing deadlines or polling."""
+    monkeypatch.setattr("agent_eval.runner.perf_counter", lambda: 1.0)
